@@ -521,7 +521,14 @@ pub enum ItemEffectPayload {
         report_id: u64,
     },
     /// The thief's gift, once the victim reported the talisman taken (1.17).
-    Talisman { talisman_id: u32 },
+    /// `give_flag` is the seed's flag whose event awards the talisman through
+    /// an item lot, with the pickup popup; absent in a seed before graph.json
+    /// 4.19, where the mod gives the talisman itself, silently.
+    Talisman {
+        talisman_id: u32,
+        #[serde(default)]
+        give_flag: Option<u32>,
+    },
     /// A junk weapon forced into the player's right hand (1.17).
     JunkWeapon { weapon_id: u32 },
     /// The Hunter: the character `chr_id` spawned with the NpcParam row
@@ -2174,8 +2181,19 @@ mod tests {
             }
         );
         assert_eq!(
+            parse(r#"{"kind":"talisman","talisman_id":1000,"give_flag":1050299000}"#),
+            ItemEffectPayload::Talisman {
+                talisman_id: 1000,
+                give_flag: Some(1_050_299_000),
+            }
+        );
+        // A seed before graph.json 4.19 has no give flag.
+        assert_eq!(
             parse(r#"{"kind":"talisman","talisman_id":1000}"#),
-            ItemEffectPayload::Talisman { talisman_id: 1000 }
+            ItemEffectPayload::Talisman {
+                talisman_id: 1000,
+                give_flag: None,
+            }
         );
         assert_eq!(
             parse(r#"{"kind":"junk_weapon","weapon_id":11010000}"#),

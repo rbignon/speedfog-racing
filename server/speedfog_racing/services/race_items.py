@@ -56,10 +56,14 @@ class CatalogEntry:
 @dataclass(frozen=True)
 class TalismanEntry:
     """One talisman the Talisman Thief can take (``race_items.talismans``): the
-    flag is the seed's, nobody recomputes it downstream."""
+    flags are the seed's, nobody recomputes them downstream. ``flag`` takes the
+    talisman from the victim; ``give_flag`` awards it to the thief through the
+    seed's item lot (the pickup popup), ``None`` in a seed before graph.json
+    4.19, where the thief's mod gives it itself."""
 
     name: str
     flag: int
+    give_flag: int | None = None
 
 
 @dataclass(frozen=True)
@@ -178,8 +182,9 @@ def _parse_talismans(raw: object) -> dict[int, TalismanEntry]:
         if not isinstance(row, Mapping):
             continue
         tid, name, flag = row.get("id"), row.get("name"), row.get("flag")
+        give_flag = row.get("give_flag")
         if _is_int(tid) and isinstance(name, str) and _is_int(flag):
-            result[tid] = TalismanEntry(name, flag)
+            result[tid] = TalismanEntry(name, flag, give_flag if _is_int(give_flag) else None)
     return result
 
 

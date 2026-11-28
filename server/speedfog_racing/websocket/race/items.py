@@ -474,7 +474,8 @@ async def resolve_item_report(
     entry is spent by the first answer, and an unknown, foreign or expired
     ``report_id`` changes nothing. A landed steal gives the thief the
     ``talisman`` effect (``talisman_id`` must be in the seed's table, else the
-    report counts as not landed) and tells the victim; a steal not landed tells
+    report counts as not landed; with the talisman's ``give_flag`` when the
+    seed has one) and tells the victim; a steal not landed tells
     the thief there was nothing to steal. A Hunter not landed tells its sender
     the trail was lost, landed sends nothing. A thief whose mod is gone loses
     the talisman (logged). Each answered report logs a ``report`` event (the
@@ -527,7 +528,11 @@ async def resolve_item_report(
                             sender.id,
                             ItemEffectMessage(
                                 item=pending.item_key,
-                                effect=ItemEffectPayload(kind="talisman", talisman_id=talisman_id),
+                                effect=ItemEffectPayload(
+                                    kind="talisman",
+                                    talisman_id=talisman_id,
+                                    give_flag=talisman.give_flag,
+                                ),
                                 banner=stolen_banner(entry, talisman.name, target_name),
                             ),
                         )

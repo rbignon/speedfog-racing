@@ -653,6 +653,7 @@ class ItemEffectPayload(BaseModel):
     roll: int | None = None
     report_id: int | None = None
     talisman_id: int | None = None
+    give_flag: int | None = None
     weapon_id: int | None = None
     chr_id: int | None = None
     npc_param_id: int | None = None

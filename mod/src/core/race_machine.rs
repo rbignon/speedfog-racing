@@ -416,9 +416,12 @@ pub enum Effect {
         roll: u32,
         report_id: u64,
     },
-    /// Give the player a talisman (the thief's gift).
+    /// Give the player a talisman (the thief's gift): raise `give_flag`,
+    /// whose seed event awards it with the pickup popup, or, without one or
+    /// when the flag cannot be written, inject it (silently).
     SpawnTalisman {
         talisman_id: u32,
+        give_flag: Option<u32>,
     },
     /// Give the player the junk weapon and equip it in the right hand in use
     /// (`core::item_inventory::junk_slot`), unless that hand already holds it
@@ -1991,9 +1994,13 @@ impl RaceMachine {
                         roll,
                         report_id,
                     })),
-                    ItemEffectPayload::Talisman { talisman_id } => {
-                        Some(ItemAction::Shell(Effect::SpawnTalisman { talisman_id }))
-                    }
+                    ItemEffectPayload::Talisman {
+                        talisman_id,
+                        give_flag,
+                    } => Some(ItemAction::Shell(Effect::SpawnTalisman {
+                        talisman_id,
+                        give_flag,
+                    })),
                     ItemEffectPayload::JunkWeapon { weapon_id } => {
                         Some(ItemAction::Shell(Effect::EquipJunkWeapon { weapon_id }))
                     }
@@ -10848,7 +10855,10 @@ mod tests {
         m.handle_message(
             lot_4_hit(
                 "talisman_thief",
-                ItemEffectPayload::Talisman { talisman_id: 1000 },
+                ItemEffectPayload::Talisman {
+                    talisman_id: 1000,
+                    give_flag: Some(1_050_299_000),
+                },
                 Some("Talisman Thief"),
                 None,
             ),
@@ -10878,7 +10888,10 @@ mod tests {
         assert_eq!(
             applied,
             [
-                &Effect::SpawnTalisman { talisman_id: 1000 },
+                &Effect::SpawnTalisman {
+                    talisman_id: 1000,
+                    give_flag: Some(1_050_299_000),
+                },
                 &Effect::EquipJunkWeapon {
                     weapon_id: 11_010_000
                 }

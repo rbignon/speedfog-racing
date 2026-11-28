@@ -110,7 +110,13 @@ GRAPH = {
 }
 GRAPH[RACE_ITEMS_PLUGIN].update(
     talismans=[
-        {"id": 1000, "name": "Crimson Amber Medallion", "flag": 1050290300},
+        {
+            "id": 1000,
+            "name": "Crimson Amber Medallion",
+            "flag": 1050290300,
+            "give_flag": 1050299000,
+        },
+        # No give_flag, as in a seed before graph.json 4.19.
         {"id": 1010, "name": "Cerulean Amber Medallion", "flag": 1050290301},
     ],
     junk_weapons=[{"id": 11010000, "name": "Club"}, {"id": 12000000, "name": "Large Club"}],
@@ -683,7 +689,13 @@ async def test_a_landed_steal_gives_the_talisman_to_the_thief(items_db):
     resolution = await _report(items_db, race_id, ids["Bob"], report_id, pending, talisman_id=1000)
     [(thief, message)] = resolution.effects
     assert thief == ids["Alice"]
-    assert message.effect.model_dump() == {"kind": "talisman", "talisman_id": 1000}
+    # The thief's mod raises the give flag: the seed's gift event awards the
+    # talisman through its item lot, with the pickup popup.
+    assert message.effect.model_dump() == {
+        "kind": "talisman",
+        "talisman_id": 1000,
+        "give_flag": 1050299000,
+    }
     assert message.banner is not None
     assert (message.banner.title, message.banner.line, message.banner.detail) == (
         "Talisman Thief",
@@ -701,6 +713,19 @@ async def test_a_landed_steal_gives_the_talisman_to_the_thief(items_db):
     assert event.targets == [
         {"participant_id": str(ids["Bob"]), "outcome": "stolen", "talisman_id": 1000}
     ]
+
+
+async def test_a_talisman_without_a_give_flag_is_sent_without_one(items_db):
+    # A seed before graph.json 4.19: the thief's mod gives the talisman
+    # itself, without the popup.
+    race_id, ids = await _steal_field(items_db)
+    pending: dict[int, PendingReport] = {}
+    use = await _use(items_db, race_id, ids["Alice"], pending_reports=pending)
+    report_id = use.effects[0][1].effect.report_id
+    assert report_id is not None
+    resolution = await _report(items_db, race_id, ids["Bob"], report_id, pending, talisman_id=1010)
+    [(_, message)] = resolution.effects
+    assert message.effect.model_dump() == {"kind": "talisman", "talisman_id": 1010}
 
 
 async def test_a_talisman_outside_the_table_counts_as_not_landed(items_db):

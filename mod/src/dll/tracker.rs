@@ -916,16 +916,10 @@ impl RaceTracker {
                     let report = self.machine.talisman_steal_result(report_id, stolen);
                     self.execute_effects(report);
                 }
-                Effect::SpawnTalisman { talisman_id } => {
-                    if race_items::spawn_talisman(talisman_id) {
-                        info!(talisman_id, "[ITEMS] Talisman given");
-                    } else {
-                        warn!(
-                            talisman_id,
-                            "[ITEMS] Talisman not given (the give function or MapItemMan is unavailable)"
-                        );
-                    }
-                }
+                Effect::SpawnTalisman {
+                    talisman_id,
+                    give_flag,
+                } => self.give_talisman(talisman_id, give_flag),
                 Effect::EquipJunkWeapon { weapon_id } => {
                     // Each step and its outcome are logged inside.
                     if !equip_change::equip_junk_weapon(weapon_id) {
@@ -1023,6 +1017,40 @@ impl RaceTracker {
                 "[ITEMS] Talisman removal flag not written, nothing taken"
             );
             None
+        }
+    }
+
+    /// The thief's gift. With a give flag, raise it: the seed's gift event
+    /// (polling it every 10 frames) awards the talisman's item lot, which
+    /// shows the pickup popup. Without one (a seed before graph.json 4.19),
+    /// when the flag is still ON (a gift of the same talisman the event has
+    /// not awarded yet: raising it again would give one talisman for two) or
+    /// when the flag is not written, inject the talisman, which gives it
+    /// silently.
+    fn give_talisman(&self, talisman_id: u32, give_flag: Option<u32>) {
+        if let Some(flag) = give_flag {
+            if self.event_flag_reader.is_flag_set(flag) == Some(true) {
+                warn!(
+                    talisman_id,
+                    flag, "[ITEMS] Talisman give flag still ON, injecting the talisman"
+                );
+            } else if self.event_flag_reader.set_flag(flag, true) {
+                info!(talisman_id, flag, "[ITEMS] Talisman give flag raised");
+                return;
+            } else {
+                warn!(
+                    talisman_id,
+                    flag, "[ITEMS] Talisman give flag not written, injecting the talisman"
+                );
+            }
+        }
+        if race_items::spawn_talisman(talisman_id) {
+            info!(talisman_id, "[ITEMS] Talisman given");
+        } else {
+            warn!(
+                talisman_id,
+                "[ITEMS] Talisman not given (the give function or MapItemMan is unavailable)"
+            );
         }
     }
 
