@@ -1,0 +1,22 @@
+extends = "standard"
+
+[display]
+name = "Christmas"
+sort_order = 84
+estimated_duration = "~1h"
+description = "Non-competitive and funny Christmas seeds"
+rules = """
+I hope you’ve been good this year
+"""
+
+[run]
+run_complete_message = "MERRY CHRISTMAS"
+
+[plugin.winter]
+enabled = true
+gifts = true
+
+[plugin.weather]
+enabled = true
+weather = "heavy_snow"
+freeze_time = false
