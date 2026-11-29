@@ -74,3 +74,12 @@ allcraft = true
 
 [plugin.race_items]
 enabled = true
+
+[plugin.winter]
+enabled = true
+gifts = false
+
+[plugin.weather]
+enabled = true
+weather = "heavy_snow"
+freeze_time = false
