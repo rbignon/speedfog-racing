@@ -30,7 +30,11 @@ from speedfog_racing.models import (
     User,
     UserRole,
 )
-from speedfog_racing.services.relay import baton_free_in_s, race_teams_for_update
+from speedfog_racing.services.relay import (
+    baton_free_in_s,
+    is_active_member,
+    race_teams_for_update,
+)
 from speedfog_racing.services.sanctions_service import disqualify
 from speedfog_racing.websocket.race.manager import manager
 from speedfog_racing.websocket.race.relay_mod import RelayModHandler
@@ -485,7 +489,14 @@ def test_the_discord_line_names_the_team_on_a_team_disqualification(
     assert [c.kwargs["team_out"] for c in fire.call_args_list] == [trio["teams"][0]["name"], None]
 
 
-def test_a_relay_disqualification_cannot_be_cancelled(integration_client, trio, trio_mods):
+CANCEL_REFUSED = (
+    "A disqualification on a relay race can only be cancelled once the race is back in setup"
+)
+
+
+def test_a_relay_disqualification_cannot_be_cancelled_while_the_race_runs(
+    integration_client, trio, trio_mods
+):
     cheater = _member(trio, 0, 1)["participant_id"]
     path = f"/api/races/{trio['race_id']}/participants/{cheater}/disqualify"
     headers = _auth(trio["organizer"])
@@ -495,11 +506,61 @@ def test_a_relay_disqualification_cannot_be_cancelled(integration_client, trio, 
 
     # The team went out with them and their teammates ended abandoned.
     assert response.status_code == 400
-    assert response.json()["detail"] == "A disqualification on a relay race cannot be cancelled"
+    assert response.json()["detail"] == CANCEL_REFUSED
     assert load_team(trio).status == ParticipantStatus.DISQUALIFIED
     statuses = _statuses(load_members(trio))
     assert statuses.pop(cheater) == ParticipantStatus.DISQUALIFIED
     assert set(statuses.values()) == {ParticipantStatus.ABANDONED}
+
+
+def test_a_relay_disqualification_cannot_be_cancelled_once_the_race_finished(
+    integration_client, trio, trio_mods
+):
+    cheater = _member(trio, 0, 1)["participant_id"]
+    path = f"/api/races/{trio['race_id']}/participants/{cheater}/disqualify"
+    headers = _auth(trio["organizer"])
+    assert integration_client.post(path, json={"reason": "x"}, headers=headers).status_code == 200
+    finish = integration_client.post(f"/api/races/{trio['race_id']}/finish", headers=headers)
+    assert finish.status_code == 200, finish.json()
+
+    response = integration_client.delete(path, headers=headers)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == CANCEL_REFUSED
+
+
+@pytest.mark.parametrize("scope", ["runner", "team"])
+def test_a_relay_disqualification_is_cancelled_in_setup_after_a_reset(
+    integration_client, trio, trio_mods, scope
+):
+    cheater = _member(trio, 0, 1)
+    pid = cheater["participant_id"]
+    rid = trio["race_id"]
+    path = f"/api/races/{rid}/participants/{pid}/disqualify"
+    headers = _auth(trio["organizer"])
+    body = {"reason": "x", "scope": scope}
+    assert integration_client.post(path, json=body, headers=headers).status_code == 200
+    team_id = next(m.relay_team_id for m in load_members(trio) if str(m.id) == pid)
+    assert integration_client.post(f"/api/races/{rid}/reset", headers=headers).status_code == 200
+    after_reset = next(m for m in load_members(trio) if str(m.id) == pid)
+    assert after_reset.status == ParticipantStatus.DISQUALIFIED
+    assert load_team(trio).status == ParticipantStatus.REGISTERED
+
+    response = integration_client.delete(path, headers=headers)
+
+    assert response.status_code == 200, response.json()
+    cancelled = next(m for m in load_members(trio) if str(m.id) == pid)
+    assert cancelled.status == ParticipantStatus.REGISTERED
+    assert cancelled.relay_team_id == team_id
+    # The start needs ready members; the cancelled one stays as the cancel left them.
+    for team in range(2):
+        for member in trio["teams"][team]["members"]:
+            if member["participant_id"] != pid:
+                patch_member(trio, member["participant_id"], status=ParticipantStatus.READY)
+    started = integration_client.post(f"/api/races/{rid}/start", headers=headers)
+    assert started.status_code == 200, started.json()
+    assert load_team(trio).status == ParticipantStatus.READY
+    assert all(is_active_member(m) for m in load_members(trio) if str(m.id) == pid)
 
 
 def test_a_pending_take_whose_receiver_goes_out_frees_the_baton(

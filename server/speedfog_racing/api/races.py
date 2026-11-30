@@ -1420,17 +1420,22 @@ async def cancel_participant_disqualification(
     user: User = Depends(get_current_user),
     _sentry: None = Depends(sentry_race_context),
 ) -> RaceDetailResponse:
-    """Cancel a disqualification (race organizer or admin; never on a relay race)."""
+    """Cancel a disqualification (race organizer or admin; on a relay race only
+    once the race is back in setup)."""
     race = await _get_race_or_404(db, race_id)
     _require_organizer(race, user)
     participant = await _load_participant_in_race(db, race_id, participant_id)
-    if race.is_relay:
-        # The disqualification put the member's team out and their teammates
-        # still in abandoned: neither the team nor those rows can be restored
-        # consistently, so it is final.
+    if race.is_relay and race.status != RaceStatus.SETUP:
+        # While the race runs or after it ended, the disqualification may have
+        # put the member's team out and left their teammates in abandoned:
+        # neither can be restored consistently. Back in setup (after a reset)
+        # every row starts over, so the member just becomes REGISTERED again.
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="A disqualification on a relay race cannot be cancelled",
+            detail=(
+                "A disqualification on a relay race can only be cancelled "
+                "once the race is back in setup"
+            ),
         )
     disqualified_at = participant.disqualified_at
     # A reset sends the race back to SETUP and moves started_at on the next

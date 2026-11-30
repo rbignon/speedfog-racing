@@ -113,8 +113,8 @@ it finishes, and the same people can cancel it from the same dialog.
   as an abandon (the team plays on; see `RELAY.md`). The ban always takes the
   runner alone. A solo race ignores the scope.
 - A race reset or a daily reroll keeps the disqualification. On a relay race
-  it is final and cannot be cancelled (see `RELAY.md`). Elsewhere, cancelling it
-  restores the previous status and the run, or, if the race restarted in the
+  it can be cancelled only once the race is back in setup (see `RELAY.md`).
+  Elsewhere, cancelling it restores the previous status and the run, or, if the race restarted in the
   meantime, lets the runner start over like everyone else. In a race that
   finished in the meantime, a run that was still going comes back abandoned.
 - In the in-game replay leaderboard of a daily or an event qualifier, a
@@ -156,7 +156,7 @@ the role and past results stay as they are, and nothing public shows it.
   (admin)" in `EVENTS.md`.
 - Lifting the ban restores the access only: removed entries and
   disqualifications stay (a disqualification is cancelled from its race
-  page, except on a relay race, where it is final).
+  page; on a relay race only once the race is back in setup).
 
 Every disqualification, cancellation, ban and unban is posted to the admin
 Discord channel.
