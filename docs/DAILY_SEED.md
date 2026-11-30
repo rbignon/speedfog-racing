@@ -1,6 +1,6 @@
 # Daily Seed
 
-A "Daily Seed" is a single race created automatically every day at 08:00 UTC, open for 24 hours, that anyone can play and compare with other players. It stays out of the admin analytics' race aggregates and the profile's per-pool stats but feeds the community statistics like any normal race, has its own dedicated landing page, and reuses the regular Race entity (one Race per UTC calendar day).
+A "Daily Seed" is a single race created automatically every day at 08:00 UTC, open for 24 hours, that anyone can play and compare with other players. It stays out of the admin analytics' race aggregates but feeds the community statistics and the profile's per-pool stats (runs and Best Time) like any normal race, has its own dedicated landing page, and reuses the regular Race entity (one Race per UTC calendar day).
 
 ## Overview
 
@@ -223,7 +223,7 @@ Race version bumps via the existing optimistic-lock UPDATE; `reroll_seed_for_rac
 
 ## Stats and Analytics Skip
 
-A Daily Seed is a normal race for the statistics that describe blind play (`counts_for_community_stats`, on the race's mode): its runs feed zone, boss and weapon stats and its players' traits, at its end and in the full rebuild (`recalculate_all_stats`) alike.
+A Daily Seed is a normal race for the statistics that describe blind play (`counts_for_community_stats`, on the race's mode): its runs feed zone, boss and weapon stats and its players' traits, at its end and in the full rebuild (`recalculate_all_stats`) alike, and the race side of the profile's per-pool stats (`GET /users/{username}/pool-stats`: runs and Best Time).
 
 Admin analytics (`services/analytics_service.py`) excludes Daily Seeds from race-side aggregates by filtering on `Race.daily_date.is_(None)`. The Stats tab measures community racing activity; system-organized dailies would inflate counts and skew per-race averages. Training-side aggregates are unaffected because training sessions have no daily concept.
 

@@ -40,7 +40,7 @@ _RACES = [
     ("normal", RunMode.NORMAL, 300_000, True),
     ("speedrun", RunMode.SPEEDRUN, 100_000, False),
     ("set_seed", RunMode.SET_SEED, 90_000, False),
-    # A Daily Seed is a normal race: it feeds zone stats.
+    # A Daily Seed is a normal race: it feeds zone stats and the per-pool profile stats.
     ("daily", RunMode.NORMAL, 250_000, True),
 ]
 
@@ -175,9 +175,9 @@ async def test_pool_stats_best_time_ignores_ranked_races(test_client, world):
         response = await client.get("/api/users/alice/pool-stats")
     assert response.status_code == 200
     standard = next(p for p in response.json()["pools"] if p["pool_name"] == "standard")
-    # daily is excluded by daily_date; speedrun and set_seed by the predicate
-    assert standard["race"]["runs"] == 1
-    assert standard["race"]["best_time_ms"] == 300_000
+    # normal and daily count; speedrun and set_seed (faster) stay out by the predicate
+    assert standard["race"]["runs"] == 2
+    assert standard["race"]["best_time_ms"] == 250_000
 
 
 async def test_pool_stats_training_block_ignores_ranked_solo_sessions(

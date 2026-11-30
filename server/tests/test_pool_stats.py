@@ -269,12 +269,12 @@ async def test_pool_stats_empty_user(test_client, async_session):
 
 
 @pytest.mark.asyncio
-async def test_pool_stats_excludes_daily_seeds(test_client, async_session):
-    """Finished Daily Seed participations don't show up in per-mode pool stats.
+async def test_pool_stats_counts_daily_seeds(test_client, async_session):
+    """A finished Daily Seed participation counts on the race side of its pool.
 
-    Daily Seeds are a community challenge format (not a head-to-head pool
-    race) and bucketing them under their underlying pool would silently
-    inflate per-mode stats.
+    A Daily Seed is a blind run on an unplayed seed of the pool, so it feeds
+    the profile's runs and Best Time like any race. A disqualified daily run
+    feeds neither, even when faster.
     """
     async with async_session() as db:
         player = User(
@@ -324,11 +324,38 @@ async def test_pool_stats_excludes_daily_seeds(test_client, async_session):
             )
         )
 
+        # Faster daily run the race staff disqualified: it must not count.
+        dq_race = Race(
+            name="Daily 2026-04-30",
+            organizer_id=organizer.id,
+            seed_id=seed.id,
+            status=RaceStatus.FINISHED,
+            daily_date=date(2026, 4, 30),
+        )
+        db.add(dq_race)
+        await db.flush()
+
+        db.add(
+            Participant(
+                race_id=dq_race.id,
+                user_id=player.id,
+                status=ParticipantStatus.DISQUALIFIED,
+                igt_ms=100000,
+                death_count=0,
+            )
+        )
+
         await db.commit()
 
     async with test_client as client:
         response = await client.get("/api/users/daily_only_player/pool-stats")
         assert response.status_code == 200
         data = response.json()
-        # The daily-only finish must not surface as a "standard" pool entry.
-        assert data["pools"] == []
+        # The daily-only finish surfaces as the "standard" pool's race side.
+        assert len(data["pools"]) == 1
+        standard = data["pools"][0]
+        assert standard["pool_name"] == "standard"
+        assert standard["race"]["runs"] == 1
+        assert standard["race"]["best_time_ms"] == 200000
+        assert standard["training"] is None
+        assert standard["total_runs"] == 1
