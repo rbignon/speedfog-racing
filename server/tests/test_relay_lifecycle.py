@@ -433,6 +433,7 @@ def test_a_runner_disqualification_leaves_the_team_playing(integration_client, t
         "relay_update", lambda m: m["relay"]["holder_id"] is None
     )
     assert update["relay"]["team_status"] != "disqualified"
+    assert all(f"{trio['teams'][0]['name']} is out." not in text for _, text in _chat(trio))
 
 
 def test_a_runner_disqualification_of_the_last_member_in_puts_the_team_out_abandoned(
@@ -485,8 +486,14 @@ def test_the_discord_line_names_the_team_on_a_team_disqualification(
 
     assert _disqualify(integration_client, trio, 0, 1, scope="team").status_code == 200
     assert _disqualify(integration_client, trio, 1, 1, scope="runner").status_code == 200
+    # A member of a team already out: nothing more went out.
+    assert _disqualify(integration_client, trio, 0, 0, scope="team").status_code == 200
 
-    assert [c.kwargs["team_out"] for c in fire.call_args_list] == [trio["teams"][0]["name"], None]
+    assert [c.kwargs["team_out"] for c in fire.call_args_list] == [
+        trio["teams"][0]["name"],
+        None,
+        None,
+    ]
 
 
 CANCEL_REFUSED = (
@@ -666,6 +673,41 @@ def test_banning_a_member_takes_only_them_out(integration_client, trio, trio_mod
     assert statuses.pop(holder["participant_id"]) == ParticipantStatus.DISQUALIFIED
     assert ParticipantStatus.DISQUALIFIED not in statuses.values()
     assert ParticipantStatus.ABANDONED not in statuses.values()
+
+
+def test_a_cancelled_first_runner_with_a_connected_mod_is_ready_to_start(
+    integration_client, trio, trio_mods
+):
+    first_id = str(load_team(trio, 0).first_runner_id)
+    other_first = str(load_team(trio, 1).first_runner_id)
+    rid = trio["race_id"]
+    path = f"/api/races/{rid}/participants/{first_id}/disqualify"
+    headers = _auth(trio["organizer"])
+    assert integration_client.post(path, json={"reason": "x"}, headers=headers).status_code == 200
+    assert integration_client.post(f"/api/races/{rid}/reset", headers=headers).status_code == 200
+    # The reset closed the room: the mod reconnects (its ready is ignored while
+    # the runner is disqualified).
+    trio_mods[first_id].close()
+    member = _member(trio, 0, 0)
+    assert member["participant_id"] == first_id
+    trio_mods[first_id] = RelayModClient.connect(
+        integration_client, rid, member["mod_token"], first_id
+    )
+    assert trio_mods[first_id].auth(protocol_version="1.19")["type"] == "auth_ok"
+
+    response = integration_client.delete(path, headers=headers)
+
+    assert response.status_code == 200, response.json()
+    cancelled = next(m for m in load_members(trio) if str(m.id) == first_id)
+    assert cancelled.status == ParticipantStatus.READY
+    update = trio_mods[first_id].receive_until(
+        "relay_update", lambda m: member_view(m, first_id)["status"] != "disqualified"
+    )
+    assert member_view(update, first_id)["status"] == "ready"
+    # The other team's first runner has no such help: their mod sent no ready here.
+    patch_member(trio, other_first, status=ParticipantStatus.READY)
+    started = integration_client.post(f"/api/races/{rid}/start", headers=headers)
+    assert started.status_code == 200, started.json()
 
 
 def test_a_member_going_out_keeps_how_far_the_team_was(integration_client, trio, trio_mods):

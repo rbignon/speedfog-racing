@@ -29,7 +29,7 @@
   let eligible = $derived(
     race.participants.filter((p) => p.status !== "disqualified"),
   );
-  let isRelay = $derived(race.relay_team_size !== null);
+  let isRelay = $derived(race.relay_team_size != null);
   // After a reset the race is back in setup with its disqualifications kept:
   // the dialog then only lists them, to cancel.
   let setupView = $derived(raceStatus === "setup");
@@ -92,7 +92,9 @@
   title={setupView ? "Disqualified runners" : "Disqualify a runner"}
   message={setupView
     ? "A reset kept these disqualifications. Cancelling one lets the runner start over with everyone else."
-    : "The runner keeps a DQ tag and gets no result, points or rewards from this race. You can cancel it later."}
+    : isRelay
+      ? "The runner keeps a DQ tag and gets no result, points or rewards from this race. On a relay race it can only be cancelled after a reset sends the race back to setup."
+      : "The runner keeps a DQ tag and gets no result, points or rewards from this race. You can cancel it later."}
   confirmLabel="Disqualify"
   cancelLabel={setupView ? "Close" : "Cancel"}
   danger

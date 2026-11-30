@@ -1727,7 +1727,9 @@
           detections={debugFlags}
           participants={raceStore.participants}
           zoneNames={nodeNameMaps?.displayNames ?? null}
-          onDisqualify={(id, reason) => (disqualifyTarget = { id, reason })}
+          onDisqualify={raceStatus === "running" || raceStatus === "finished"
+            ? (id, reason) => (disqualifyTarget = { id, reason })
+            : undefined}
         />
         {#if disqualifyTarget}
           <DisqualifyModal

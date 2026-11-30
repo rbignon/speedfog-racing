@@ -180,7 +180,7 @@ for an unknown user carries none, the invitee picks on the invite page.
 
 `prepare_relay_start` then fixes the teams: each started team becomes READY and its baton goes to `first_runner_id`. The members who are not READY keep their status (REGISTERED, or DISQUALIFIED after a reset, until the organizer cancels it in setup): a REGISTERED member is still in the race, as a solo runner who has not connected yet, and may connect and join the run later (their first report validates their save; "Cap"); the no-show rule takes them out 30 minutes into the race otherwise ("Lifecycle"). A holder whose mod is not connected at the start is stamped offline from the race's `started_at` (`holder_offline_since`), the countdown's end: the 60 s wait starts with the race, and reads 60 through the countdown. After the start broadcasts, every connected member's mod gets a `relay_update` (`send_row_relay_updates`, team by team): its `holder_id`, its own `role`, `team_status` READY. The start marks every participant connection playing (a REGISTERED member's page stays behind the spoiler wall), then gives the ones already out their own status back (a runner disqualified before a reset).
 
-A reset (`reset_race`) calls `reset_relay_race`: every team goes through `reset_relay_team` and every member gets `relay_zones = 0`, `relay_validated = False`, `relay_token = None` and `relay_bound = False` (the members out return to REGISTERED with the other participants). Names, colors, placeholders and `first_runner_id` survive, so the setup choices are kept. A seed re-roll calls it too; it only ever happens in setup, where the teams are already fresh.
+A reset (`reset_race`) calls `reset_relay_race`: every team goes through `reset_relay_team` and every member gets `relay_zones = 0`, `relay_validated = False`, `relay_token = None` and `relay_bound = False` (the members out return to REGISTERED with the other participants, except a DISQUALIFIED member, who stays so until the organizer cancels it in setup). Names, colors, placeholders and `first_runner_id` survive, so the setup choices are kept. A seed re-roll calls it too; it only ever happens in setup, where the teams are already fresh.
 
 ## Baton
 
@@ -614,7 +614,11 @@ relay race can only be cancelled once the race is back in setup`: the disqualifi
 have put the member's team out and left their teammates in ABANDONED, and neither the team
 nor those rows can be restored consistently. A reset keeps the disqualification (the member
 stays DISQUALIFIED, the team REGISTERED); in setup the cancel is allowed and the member
-becomes REGISTERED again in the same team, ready to play at the next start.
+becomes REGISTERED again in the same team, ready to play at the next start. A
+member whose mod is connected to the room becomes READY at once (the mod sends its
+`ready` once per connection, ignored while they were disqualified), and their team's
+mods get a `relay_update`, so the start is not refused for a first runner who is not
+ready.
 
 Inactivity (`services/inactivity_monitor.py`, `INACTIVITY_TIMEOUT`, every minute):
 
@@ -1401,7 +1405,7 @@ After each case, reset the race from the web (a reset lowers the locks of every 
 - **G1. The team finishes.** `finish bot1` while bot1 holds and you wait. `reason="relay over"`. **Server:** `Relay team finished`. **See:** about 4 s after the team's finish, at the Roundtable Hold, the seed's golden banner with its message and the jingle; a reload shows nothing more. **Log:** `[RELAY] Run complete banner asked`, once.
 - **G2. You abandon, the team plays on** (the web's Abandon while waiting). `reason="relay over"`; no waiting banner (you are out); the abandoned notice shows. **See:** no RUN COMPLETE banner.
 - **G3. The organizer removes you while you wait**: as G2 through `DELETE /api/races/{race_id}/participants/{participant_id}` or the card's cross. **See:** no RUN COMPLETE banner.
-- **G4. A team out.** Disqualify a teammate (the organizer's route): your team is out and your locks lower. `reason="relay over"`. **See:** no RUN COMPLETE banner.
+- **G4. A team out.** Disqualify a teammate (the organizer's route; in the dialog, "The team: the whole team is out", the default): your team is out and your locks lower. `reason="relay over"`. **See:** no RUN COMPLETE banner.
 - **G5. The race finishes.** Force-finish it (the organizer or an admin): `reason="relay over"` (or `"race not running"` when the race's own message comes first). **See:** no RUN COMPLETE banner.
 - **G6. A reset.** Reset while you wait: `reason="race not running"` or `"relay not started"`. **See:** no RUN COMPLETE banner.
 - **G7. A relaunch after the race ended.** Close the game, launch it with the pack of the finished race, load: the mod reads a team that is over and lowers both locks at the first settled frame (gates react, fast travel works). A save left locked by a race whose pack you no longer launch stays locked: a mod on a non-relay race leaves the locks alone. Record whether such a save's gates are inert and its Roundtable Hold refuses fast travel; the recovery is in "If something goes wrong". **Failure:** gates still inert after the finished race's pack: the locks were not lowered. **Proves:** the locks' lowering cases.

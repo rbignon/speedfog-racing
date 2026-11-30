@@ -92,6 +92,22 @@ describe("DisqualifyModal: scope", () => {
   });
 });
 
+describe("DisqualifyModal: message", () => {
+  it("says a relay disqualification is cancelled after a reset", () => {
+    const { container } = mount(race(3, ["playing", "playing"]), "running");
+    expect(container.textContent).toContain(
+      "On a relay race it can only be cancelled after a reset sends the race back to setup.",
+    );
+    expect(container.textContent).not.toContain("You can cancel it later.");
+  });
+
+  it("keeps the cancel-later promise on a solo race", () => {
+    const { container } = mount(race(null, ["playing", "playing"]), "running");
+    expect(container.textContent).toContain("You can cancel it later.");
+    expect(container.textContent).not.toContain("On a relay race");
+  });
+});
+
 describe("DisqualifyModal: cancel buttons", () => {
   it("hides the cancel buttons of a running relay race", () => {
     const { container } = mount(

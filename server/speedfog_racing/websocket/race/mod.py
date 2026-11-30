@@ -11,7 +11,7 @@ from typing import Any
 
 import sentry_sdk
 from fastapi import WebSocket
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -48,7 +48,10 @@ from speedfog_racing.services.layer_service import (
     get_start_node,
 )
 from speedfog_racing.services.race_items import extract_race_item_catalog, seed_has_race_items
-from speedfog_racing.services.race_lifecycle import check_race_auto_finish
+from speedfog_racing.services.race_lifecycle import (
+    check_race_auto_finish,
+    mark_participant_ready,
+)
 from speedfog_racing.services.relay import (
     RelayTeamRow,
     holds_baton,
@@ -1132,18 +1135,8 @@ class RaceModHandler(BaseModHandler["Participant"]):  # type: ignore[type-var]
             if participant.status != ParticipantStatus.REGISTERED:
                 return
 
-            # Guarded on the status read: a runner who went out meanwhile (the
-            # no-show rule, a removal) stays out. The ORM update also moves the
-            # loaded row, which the broadcast below reads.
-            result = await db.execute(
-                update(Participant)
-                .where(
-                    Participant.id == participant.id,
-                    Participant.status == ParticipantStatus.REGISTERED,
-                )
-                .values(status=ParticipantStatus.READY)
-            )
-            if result.rowcount == 0:  # type: ignore[attr-defined]
+            # Guarded on the status read (see mark_participant_ready).
+            if not await mark_participant_ready(db, participant.id):
                 return
             await db.commit()
             logger.info("Participant ready: %s", participant.id)

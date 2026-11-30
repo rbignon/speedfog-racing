@@ -97,7 +97,11 @@ from speedfog_racing.services.daily_seed_loop import daily_date_for
 from speedfog_racing.services.event_service import leaderboard_points, update_playoff_cutoff
 from speedfog_racing.services.pool_service import format_pool_display_name
 from speedfog_racing.services.race_items import seed_has_race_items
-from speedfog_racing.services.race_lifecycle import check_race_auto_finish, finalize_race
+from speedfog_racing.services.race_lifecycle import (
+    check_race_auto_finish,
+    finalize_race,
+    mark_participant_ready,
+)
 from speedfog_racing.services.relay import (
     RelayTeamRow,
     leaderboard_entries,
@@ -135,7 +139,11 @@ from speedfog_racing.websocket import (
     broadcast_race_state_update,
 )
 from speedfog_racing.websocket.race.manager import manager
-from speedfog_racing.websocket.race.relay import send_row_relay_updates, take_member_out
+from speedfog_racing.websocket.race.relay import (
+    send_relay_updates,
+    send_row_relay_updates,
+    take_member_out,
+)
 from speedfog_racing.websocket.schemas import persist_system_chat
 
 logger = logging.getLogger(__name__)
@@ -1380,6 +1388,12 @@ async def disqualify_participant(
     team_out: str | None = None
     if race.is_relay and participant.relay_team_id is not None:
         whole_team = request.scope == "team"
+        team_was_out = (
+            await db.scalar(
+                select(RelayTeam.status).where(RelayTeam.id == participant.relay_team_id)
+            )
+            == ParticipantStatus.DISQUALIFIED
+        )
         await disqualify_relay_member(
             db,
             race_id,
@@ -1389,7 +1403,7 @@ async def disqualify_participant(
             now=now,
             team=whole_team,
         )
-        if whole_team:
+        if whole_team and not team_was_out:
             team_out = await db.scalar(
                 select(RelayTeam.name).where(RelayTeam.id == participant.relay_team_id)
             )
@@ -1457,8 +1471,17 @@ async def cancel_participant_disqualification(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Not disqualified"
         ) from None
+    room = manager.get_room(race_id)
+    if race.status == RaceStatus.SETUP and room is not None and participant.id in room.mods:
+        # Their mod sent its ready for this connection while they were
+        # disqualified (ignored), and sends none again: without this the
+        # runner would stay REGISTERED for as long as it stays connected.
+        await mark_participant_ready(db, participant.id)
     await db.commit()
     await after_disqualification_change(db, race_id, participant, by=user, cancelled=True)
+    if race.is_relay and participant.relay_team_id is not None:
+        # Their mod no longer reads its own entry as disqualified.
+        await send_relay_updates(_sessions_like(db), race_id, participant.relay_team_id)
     race = await _get_race_or_404(
         db, race_id, load_participants=True, load_casters=True, load_invites=True
     )

@@ -34,6 +34,24 @@ from speedfog_racing.services.stats_service import recompute_traits_for_race_asy
 logger = logging.getLogger(__name__)
 
 
+async def mark_participant_ready(db: AsyncSession, participant_id: uuid.UUID) -> bool:
+    """Move a REGISTERED participant to READY; the caller commits.
+
+    Guarded on the status: a runner who went out meanwhile (the no-show rule, a
+    removal, a disqualification) stays out. The ORM update also moves a loaded
+    row. Returns whether the participant moved.
+    """
+    result = await db.execute(
+        update(Participant)
+        .where(
+            Participant.id == participant_id,
+            Participant.status == ParticipantStatus.REGISTERED,
+        )
+        .values(status=ParticipantStatus.READY)
+    )
+    return bool(result.rowcount)  # type: ignore[attr-defined]
+
+
 async def check_race_auto_finish(db: AsyncSession, race: Race) -> bool:
     """Transition race to FINISHED once every participant is in a terminal status.
 
