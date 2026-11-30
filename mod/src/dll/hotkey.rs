@@ -5,6 +5,7 @@
 //! does not have focus.
 
 use crate::core::key_names::{key_to_name, name_to_key, KeyCode};
+use crate::core::relay_menu::key_level;
 use hudhook::imgui::{Key, Ui};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use windows::Win32::System::Threading::GetCurrentProcessId;
@@ -91,28 +92,23 @@ impl Hotkey {
         ui.is_key_pressed_no_repeat(imgui_key(self.key))
     }
 
-    /// The key's level: held down now, in the game's window; and whether the
-    /// press in progress is cancelled this frame. ImGui only learns of a
-    /// release through the game's own window messages, so a key released
+    /// The key's level: held down now, in the game's window, with the overlay
+    /// drawn (`overlay_shown`); and whether the press in progress is cancelled
+    /// this frame (`relay_menu::key_level` has the rule). ImGui only learns
+    /// of a release through the game's own window messages, so a key released
     /// while another window had the focus would read down for good: the level
     /// drops as soon as the game is not the foreground window, that frame
     /// reads as a cancel (the press was cut short, not released), and `stale`
     /// keeps the level down until ImGui reports the key up, so returning to
-    /// the game with the key already released cannot read as a hold. The
+    /// the game with the key already released cannot read as a hold. A key
+    /// pressed while the overlay is hidden is treated the same way. The
     /// foreground check runs only while the key reads down.
-    pub fn read_level(&self, ui: &Ui, stale: &mut bool) -> (bool, bool) {
-        if !ui.is_key_down(imgui_key(self.key)) {
-            *stale = false;
-            return (false, false);
-        }
-        if *stale {
-            return (false, false);
-        }
-        if !game_has_focus() {
-            *stale = true;
-            return (false, true);
-        }
-        (true, false)
+    pub fn read_level(&self, ui: &Ui, overlay_shown: bool, stale: &mut bool) -> (bool, bool) {
+        key_level(
+            ui.is_key_down(imgui_key(self.key)),
+            || overlay_shown && game_has_focus(),
+            stale,
+        )
     }
 
     /// The key's name in upper case ("F8"), as the overlay's hints write it.

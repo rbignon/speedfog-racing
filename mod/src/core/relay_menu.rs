@@ -15,6 +15,28 @@ pub const HOLD_TO_CONFIRM: Duration = Duration::from_secs(1);
 /// while the key is up.
 pub const MENU_AUTO_CLOSE: Duration = Duration::from_secs(5);
 
+/// The baton key's level for one frame, `(down, cancel)`, from what the shell
+/// reads. `down`: the key is held where its press counts. `cancel`: the press
+/// in progress is cut short this frame, so it neither taps nor confirms. A key
+/// down where it is not heard (the game is not the foreground window, or the
+/// overlay is hidden and nothing shows what the key would do) never counts,
+/// not even once it is heard again: `stale` keeps the level down until the
+/// key comes up. `heard` is asked only while the key reads down.
+pub fn key_level(raw_down: bool, heard: impl FnOnce() -> bool, stale: &mut bool) -> (bool, bool) {
+    if !raw_down {
+        *stale = false;
+        return (false, false);
+    }
+    if *stale {
+        return (false, false);
+    }
+    if !heard() {
+        *stale = true;
+        return (false, true);
+    }
+    (true, false)
+}
+
 /// A key held down for `HOLD_TO_CONFIRM`.
 #[derive(Debug, Default)]
 pub struct HoldKey {
@@ -305,6 +327,40 @@ pub fn build_rows(relay: &RelayInfo, me: Option<&str>) -> Vec<MenuRow> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_held_where_it_is_heard_reads_down() {
+        let mut stale = false;
+        assert_eq!(key_level(true, || true, &mut stale), (true, false));
+        assert_eq!(key_level(false, || true, &mut stale), (false, false));
+    }
+
+    #[test]
+    fn a_key_up_never_asks_whether_it_is_heard() {
+        let mut stale = false;
+        let level = key_level(false, || panic!("asked with the key up"), &mut stale);
+        assert_eq!(level, (false, false));
+    }
+
+    #[test]
+    fn a_press_begun_unheard_never_counts_until_the_key_comes_up() {
+        // The overlay is hidden (or the game lost the focus): nothing shows
+        // what the key would do.
+        let mut stale = false;
+        assert_eq!(key_level(true, || false, &mut stale), (false, true));
+        // Still down, and heard again: the same press, still nothing, and
+        // cancelled once only.
+        assert_eq!(key_level(true, || true, &mut stale), (false, false));
+        assert_eq!(key_level(false, || true, &mut stale), (false, false));
+        assert_eq!(key_level(true, || true, &mut stale), (true, false));
+    }
+
+    #[test]
+    fn a_press_that_stops_being_heard_is_cancelled() {
+        let mut stale = false;
+        assert_eq!(key_level(true, || true, &mut stale), (true, false));
+        assert_eq!(key_level(true, || false, &mut stale), (false, true));
+    }
 
     fn ms(v: u64) -> Duration {
         Duration::from_millis(v)

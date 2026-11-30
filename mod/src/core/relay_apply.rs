@@ -34,8 +34,13 @@ pub const SLOW_APPLY_ENV: &str = "SPEEDFOG_RELAY_SLOW_APPLY";
 
 /// The slow apply's interval between two writes, from the value of
 /// `SLOW_APPLY_ENV`: a number of milliseconds above 0. Absent, unparsable
-/// or 0 means off.
-pub fn slow_apply_interval(value: Option<&str>) -> Option<Duration> {
+/// or 0 means off, and so does any build but a profiling one
+/// (`profiling_build`: the `profile-tracy` feature, a build that is never
+/// distributed), so no player's race can run slowed.
+pub fn slow_apply_interval(value: Option<&str>, profiling_build: bool) -> Option<Duration> {
+    if !profiling_build {
+        return None;
+    }
     let ms: u64 = value?.trim().parse().ok()?;
     (ms > 0).then(|| Duration::from_millis(ms))
 }
@@ -435,8 +440,8 @@ mod tests {
 
     #[test]
     fn the_slow_apply_reads_a_positive_number_of_milliseconds_only() {
-        assert_eq!(slow_apply_interval(Some("250")), Some(ms(250)));
-        assert_eq!(slow_apply_interval(Some(" 40 ")), Some(ms(40)));
+        assert_eq!(slow_apply_interval(Some("250"), true), Some(ms(250)));
+        assert_eq!(slow_apply_interval(Some(" 40 "), true), Some(ms(40)));
         for off in [
             None,
             Some(""),
@@ -445,8 +450,13 @@ mod tests {
             Some("-5"),
             Some("1.5"),
         ] {
-            assert_eq!(slow_apply_interval(off), None, "{off:?}");
+            assert_eq!(slow_apply_interval(off, true), None, "{off:?}");
         }
+    }
+
+    #[test]
+    fn a_build_players_run_never_slows_an_apply() {
+        assert_eq!(slow_apply_interval(Some("250"), false), None);
     }
 
     #[test]

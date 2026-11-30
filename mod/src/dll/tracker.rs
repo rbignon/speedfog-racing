@@ -386,8 +386,8 @@ pub struct RaceTracker {
     // The relay worker's jobs: the one running and those waiting, one at a
     // time so the game is never read by two jobs at once.
     relay_jobs: JobQueue<RelayJob>,
-    /// Test aid, read once at start: the interval between two writes of a
-    /// relay apply (none: off, the normal batches).
+    /// Test aid of the profiling build, read once at start: the interval
+    /// between two writes of a relay apply (none: off, the normal batches).
     relay_slow_apply: Option<Duration>,
     // The thread of the running relay job, drained by `poll_relay_job` on
     // the frame thread.
@@ -589,6 +589,7 @@ impl RaceTracker {
             relay_slow_apply: {
                 let interval = relay_apply::slow_apply_interval(
                     std::env::var(relay_apply::SLOW_APPLY_ENV).ok().as_deref(),
+                    cfg!(feature = "profile-tracy"),
                 );
                 if let Some(interval) = interval {
                     warn!(
@@ -816,11 +817,16 @@ impl RaceTracker {
         };
 
         let loaded = snapshot.position_readable;
-        // The baton key's level; not even read outside a relay race.
+        // The baton key's level; not even read outside a relay race. It
+        // counts only while the overlay draws: the menu and the hold are
+        // drawn by it, and a handoff asked blind would leave with nothing on
+        // screen.
         let (relay_key_down, relay_key_cancel) = match self.config.keybindings.relay.as_ref() {
-            Some(hotkey) if self.machine.relay().is_some() => {
-                hotkey.read_level(ui, &mut self.relay_key_stale)
-            }
+            Some(hotkey) if self.machine.relay().is_some() => hotkey.read_level(
+                ui,
+                self.show_ui && !self.overlay_panicked,
+                &mut self.relay_key_stale,
+            ),
             _ => (false, false),
         };
         let input = TickInput {
