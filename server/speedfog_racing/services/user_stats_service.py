@@ -40,7 +40,9 @@ async def count_played_runs(db: AsyncSession, user_id: UUID) -> PlayedRunCounts:
     """Count the runs ``user_id`` actually played.
 
     Races: terminal participations on regular races where the user played
-    (FINISHED, or ABANDONED with igt > 0). Daily Seed races
+    (FINISHED, or ABANDONED with igt > 0). A relay member's row holds the
+    team's run, played or not, so a relay race counts for the members whose
+    save was validated (``relay_validated``: they took part). Daily Seed races
     (``Race.daily_date IS NOT NULL``) are counted separately, and only when
     the participation qualifies for the streak (``qualifies_for_streak_sql``),
     so a profile can never display ``best_streak`` above ``daily_count``.
@@ -50,12 +52,13 @@ async def count_played_runs(db: AsyncSession, user_id: UUID) -> PlayedRunCounts:
         Participant.status == ParticipantStatus.FINISHED,
         (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
     )
+    took_part = or_(Race.relay_team_size.is_(None), Participant.relay_validated.is_(True))
     race_count = (
         await db.execute(
             select(func.count())
             .select_from(Participant)
             .join(Race, Race.id == Participant.race_id)
-            .where(Participant.user_id == user_id, played, Race.daily_date.is_(None))
+            .where(Participant.user_id == user_id, played, took_part, Race.daily_date.is_(None))
         )
     ).scalar_one()
     daily_count = (
@@ -139,8 +142,11 @@ async def compute_weekly_series(
     )
     # SQL counterpart of qualifies_for_streak (see daily_streak_service).
     daily_qualified_filter = qualifies_for_streak_sql()
+    # A relay member's row holds the team's run: it counts for a member who
+    # took part (``count_played_runs``).
+    relay_took_part = or_(Race.relay_team_size.is_(None), Participant.relay_validated.is_(True))
     counted_filter = or_(
-        and_(Race.daily_date.is_(None), race_played_filter),
+        and_(Race.daily_date.is_(None), relay_took_part, race_played_filter),
         and_(Race.daily_date.is_not(None), daily_qualified_filter),
     )
 

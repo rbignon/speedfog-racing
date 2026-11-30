@@ -17,6 +17,7 @@ from speedfog_racing.models import (
     Pool,
     Race,
     RaceStatus,
+    RelayTeam,
     Seed,
     TrainingSession,
     TrainingSessionStatus,
@@ -572,6 +573,13 @@ async def compute_public_overview(db: AsyncSession) -> dict[str, Any]:
         Participant.status == ParticipantStatus.FINISHED,
         (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
     )
+    # A relay team is one run its members share, and each member's row carries
+    # a copy of it: the deaths and the time are taken once, from the team.
+    solo_run = Race.relay_team_size.is_(None)
+    team_played = or_(
+        RelayTeam.status == ParticipantStatus.FINISHED,
+        (RelayTeam.status == ParticipantStatus.ABANDONED) & (RelayTeam.igt_ms > 0),
+    )
 
     # --- KPIs (definitions of the former /stats/leaderboard block, active players aside) ---
     total_races = (
@@ -583,7 +591,7 @@ async def compute_public_overview(db: AsyncSession) -> dict[str, Any]:
             select(func.sum(Participant.death_count))
             .select_from(Participant)
             .join(Race, Participant.race_id == Race.id)
-            .where(participated, public_finished)
+            .where(participated, public_finished, solo_run)
         )
     ).scalar() or 0
 
@@ -592,9 +600,20 @@ async def compute_public_overview(db: AsyncSession) -> dict[str, Any]:
             select(func.sum(Participant.igt_ms))
             .select_from(Participant)
             .join(Race, Participant.race_id == Race.id)
-            .where(participated, public_finished)
+            .where(participated, public_finished, solo_run)
         )
     ).scalar() or 0
+
+    team_deaths, team_igt_ms = (
+        await db.execute(
+            select(func.sum(RelayTeam.death_count), func.sum(RelayTeam.igt_ms))
+            .select_from(RelayTeam)
+            .join(Race, RelayTeam.race_id == Race.id)
+            .where(team_played, public_finished)
+        )
+    ).one()
+    total_deaths += team_deaths or 0
+    total_igt_ms += team_igt_ms or 0
 
     # --- Weekly series (PUBLIC_STATS_WEEKS ISO weeks, oldest first) ---
     week_races: dict[tuple[int, int], int] = {k: 0 for k in week_keys}
@@ -623,11 +642,24 @@ async def compute_public_overview(db: AsyncSession) -> dict[str, Any]:
             )
             .select_from(Participant)
             .join(Race, Participant.race_id == Race.id)
-            .where(participated, public_finished, Race.started_at >= window_cutoff)
+            .where(participated, public_finished, solo_run, Race.started_at >= window_cutoff)
             .group_by(Race.id, Race.started_at)
         )
     ).all()
-    for started_at, deaths, igt_ms in part_rows:
+    team_rows = (
+        await db.execute(
+            select(
+                Race.started_at,
+                func.sum(RelayTeam.death_count),
+                func.sum(RelayTeam.igt_ms),
+            )
+            .select_from(RelayTeam)
+            .join(Race, RelayTeam.race_id == Race.id)
+            .where(team_played, public_finished, Race.started_at >= window_cutoff)
+            .group_by(Race.id, Race.started_at)
+        )
+    ).all()
+    for started_at, deaths, igt_ms in [*part_rows, *team_rows]:
         if started_at is None:
             continue
         wk = _iso_week_key(_ensure_utc(started_at))

@@ -13,6 +13,9 @@ from speedfog_racing.database import Base, get_db
 from speedfog_racing.discord import build_podium
 from speedfog_racing.main import app
 from speedfog_racing.models import Participant, ParticipantStatus, Race, RaceStatus, User
+from speedfog_racing.services.analytics_service import compute_public_overview
+from speedfog_racing.services.speedrun_service import load_unranked_runs
+from speedfog_racing.services.user_stats_service import compute_weekly_series, count_played_runs
 from tests.relay_fixtures import make_relay_race
 
 pytestmark = pytest.mark.asyncio
@@ -141,6 +144,8 @@ async def test_race_card_previews_rank_by_team(maker, finished):
         ).scalar_one()
         previews = race_response(race).participant_previews
     assert [p.placement for p in previews] == [1, 1, 2, 2, None]
+    # A card names the winner: on a relay race that is the first preview's team.
+    assert [p.relay_team_name for p in previews[:4]] == ["Team 2", "Team 2", "Team 1", "Team 1"]
 
 
 async def _activity_item(client, user, race_id) -> dict:
@@ -161,3 +166,67 @@ async def test_early_leaver_keeps_their_own_row_in_a_finished_team(client, finis
     assert item["relay_team_name"] == "Team 1"
     assert "placement" not in item
     assert (item["status"], item["igt_ms"]) == ("finished", 200_000)
+
+
+async def test_the_public_overview_counts_a_team_once(maker, finished):
+    """Each member's row carries a copy of the team's run: the community totals
+    take the run from the team, not once per member."""
+    race_id, _, _ = finished
+    hours = {"Team 1": 2.0, "Team 2": 1.0, "Team 3": 0.5}
+    deaths = {"Team 1": 7, "Team 2": 5, "Team 3": 2}
+    async with maker() as db:
+        race = (
+            await db.execute(
+                select(Race)
+                .where(Race.id == race_id)
+                .options(selectinload(Race.participants), selectinload(Race.relay_teams))
+            )
+        ).scalar_one()
+        race.is_public = True
+        race.started_at = datetime.now(UTC)
+        for team in race.relay_teams:
+            if team.name not in hours:
+                continue  # Team 4 never started
+            team.igt_ms = int(hours[team.name] * 3_600_000)
+            team.death_count = deaths[team.name]
+            for p in race.participants:
+                if p.relay_team_id == team.id:
+                    p.igt_ms, p.death_count = team.igt_ms, team.death_count
+        await db.commit()
+
+    async with maker() as db:
+        overview = await compute_public_overview(db)
+
+    assert (overview["kpis"]["hours_raced"], overview["kpis"]["total_deaths"]) == (3.5, 14)
+    assert (overview["weekly"]["hours"][-1], overview["weekly"]["deaths"][-1]) == (3.5, 14)
+
+
+async def test_a_seed_page_lists_no_relay_member_as_a_run(maker, finished):
+    race_id, _, _ = finished
+    async with maker() as db:
+        race = await db.get(Race, race_id)
+
+        assert await load_unranked_runs(db, race.seed_id) == []
+
+
+async def test_a_relay_race_counts_for_the_members_who_took_part(maker, finished):
+    """Every member of a finished team is FINISHED or ABANDONED with the team's
+    time on their row: only a validated save tells who played."""
+    _, _, by_team = finished
+    played, never = by_team["Team 2"]
+    async with maker() as db:
+        (await db.get(Participant, played.id)).relay_validated = True
+        # Never connected: out with the team at its end, its time on their row.
+        absent = await db.get(Participant, never.id)
+        absent.status = ParticipantStatus.ABANDONED
+        await db.commit()
+
+    counted = []
+    async with maker() as db:
+        for row in (played, never):
+            user = await db.get(User, row.user_id)
+            counts = await count_played_runs(db, user.id)
+            weekly = await compute_weekly_series(db, user)
+            counted.append((counts.race_count, sum(weekly.races)))
+
+    assert counted == [(1, 1), (0, 0)]

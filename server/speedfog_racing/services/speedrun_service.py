@@ -302,6 +302,8 @@ async def load_unranked_runs(db: AsyncSession, seed_id: UUID) -> list[CountedRun
     was SEEN when drawn, or a community race reset after its start or re-rolled
     without a seed report), banned
     users left out. Disqualified and unfinished participants are not finished.
+    A relay race is left out whole: its members share one run, which is no
+    runner's own.
     Only the seed page merges these in; the boards, records and purge never
     see them."""
     stmt = (
@@ -334,6 +336,7 @@ async def load_unranked_runs(db: AsyncSession, seed_id: UUID) -> list[CountedRun
             Participant.status == ParticipantStatus.FINISHED,
             Race.status == RaceStatus.FINISHED,
             not_(counts_on_boards_clause()),
+            Race.relay_team_size.is_(None),
             User.banned_at.is_(None),
         )
     )

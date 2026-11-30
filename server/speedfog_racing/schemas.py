@@ -281,6 +281,9 @@ class ParticipantPreview(UserResponse):
     placement: int | None = None
     status: ParticipantStatus
     igt_ms: int | None = None
+    # The team of a relay race's finisher: the result (and the placement) is
+    # the team's, so a card names it, not the member.
+    relay_team_name: str | None = None
 
 
 class UserStatsWeekly(BaseModel):

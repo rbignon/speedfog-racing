@@ -90,13 +90,16 @@ def user_response(user: User) -> UserResponse:
 
 
 def participant_preview(
-    participant: Participant, placement: int | None = None
+    participant: Participant,
+    placement: int | None = None,
+    relay_team_name: str | None = None,
 ) -> ParticipantPreview:
     """Convert Participant model to ParticipantPreview.
 
     ``igt_ms`` is only meaningful for finished runs; for any other status
     the participant has not produced a final time yet, so we surface
-    ``None`` to keep the daily-page leaderboard honest.
+    ``None`` to keep the daily-page leaderboard honest. ``relay_team_name``
+    is the caller's to give: the participant's team is not loaded here.
     """
     user = participant.user
     return ParticipantPreview(
@@ -113,6 +116,7 @@ def participant_preview(
             if participant.status == ParticipantStatus.FINISHED and participant.igt_ms
             else None
         ),
+        relay_team_name=relay_team_name,
     )
 
 
@@ -160,6 +164,7 @@ def race_response(race: Race, user: User | None = None) -> RaceResponse:
         # Teammates of a relay race share the placement of their team, ranked by
         # the team's result (an early leaver's row holds a snapshot, not the result).
         team_igt = {t.id: t.igt_ms for t in race.relay_teams}
+        team_name = {t.id: t.name for t in race.relay_teams}
 
         def preview_key(p: Participant) -> tuple[int, str]:
             igt = team_igt.get(p.relay_team_id, p.igt_ms) if p.relay_team_id else p.igt_ms
@@ -178,9 +183,14 @@ def race_response(race: Race, user: User | None = None) -> RaceResponse:
             previous_team = p.relay_team_id
             placement_of[p.id] = rank
         non_finished = [p for p in race.participants if p.status != ParticipantStatus.FINISHED]
-        all_previews = [participant_preview(p, placement=placement_of[p.id]) for p in finished] + [
-            participant_preview(p) for p in non_finished
-        ]
+        all_previews = [
+            participant_preview(
+                p,
+                placement=placement_of[p.id],
+                relay_team_name=team_name.get(p.relay_team_id) if p.relay_team_id else None,
+            )
+            for p in finished
+        ] + [participant_preview(p) for p in non_finished]
         previews = all_previews[:5]
     else:
         previews = [participant_preview(p) for p in race.participants[:5]]
