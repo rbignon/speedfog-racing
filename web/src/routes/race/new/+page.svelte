@@ -420,7 +420,8 @@
                 </label>
                 <p class="hint">
                   One runner per team plays at a time and hands the baton to a
-                  teammate, who continues with the same build.
+                  teammate. Each runner keeps their own character; the team
+                  shares its time, its world and the loot of its bosses.
                 </p>
                 {#if relaySizeInvalid}
                   <p class="hint">The team size must be from 2 to 6.</p>

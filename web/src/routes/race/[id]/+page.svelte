@@ -25,6 +25,7 @@
     ownRunStatus,
     relayCapacity,
     relayRuleLine,
+    relayRunnerRows,
   } from "$lib/relay";
   import RaceItemsLegend from "$lib/components/RaceItemsLegend.svelte";
   import CheatDetectionsPanel from "$lib/components/CheatDetectionsPanel.svelte";
@@ -1725,7 +1726,9 @@
         />
         <CheatDetectionsPanel
           detections={debugFlags}
-          participants={raceStore.participants}
+          participants={isRelay
+            ? relayRunnerRows(raceStore.participants)
+            : raceStore.participants}
           zoneNames={nodeNameMaps?.displayNames ?? null}
           onDisqualify={raceStatus === "running" || raceStatus === "finished"
             ? (id, reason) => (disqualifyTarget = { id, reason })
@@ -1823,7 +1826,7 @@
                   <span class="value">To be defined</span>
                 {/if}
               </div>
-              {#if canEditRace || liveLateJoinWindow !== null}
+              {#if (canEditRace && !isRelay) || liveLateJoinWindow !== null}
                 <div class="info-item">
                   <span class="label">Late join</span>
                   {#if editingLateJoin}
@@ -1953,7 +1956,7 @@
                 </div>
               {/if}
             {/if}
-            {#if liveDeathless || (canEditRace && raceStatus === "setup")}
+            {#if liveDeathless || (canEditRace && raceStatus === "setup" && !isRelay)}
               <div class="info-item">
                 <span class="label">Deathless</span>
                 <span class="value">
@@ -1977,7 +1980,7 @@
                 {/if}
               </div>
             {/if}
-            {#if liveRaceItems || (canEditRace && raceStatus === "setup" && initialRace.mode === "normal" && initialRace.event_id === null)}
+            {#if liveRaceItems || (canEditRace && raceStatus === "setup" && !isRelay && initialRace.mode === "normal" && initialRace.event_id === null)}
               <div class="info-item">
                 <span class="label">Race items</span>
                 <span class="value">

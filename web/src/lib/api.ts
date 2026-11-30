@@ -22,6 +22,8 @@ export interface ParticipantPreview extends User {
   placement: number | null;
   status: ParticipantStatus;
   igt_ms: number | null;
+  /** The runner's team on a relay race, whose result is the team's. */
+  relay_team_name?: string | null;
 }
 
 /** Leaderboard layout the in-game overlay starts on (F10 cycles it). */

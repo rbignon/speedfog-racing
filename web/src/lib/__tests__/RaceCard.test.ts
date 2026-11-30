@@ -262,3 +262,57 @@ describe("RaceCard narrow variant", () => {
     expect(chip("normal")).toBeNull();
   });
 });
+
+describe("RaceCard winner", () => {
+  const member = {
+    id: "u2",
+    twitch_username: "kiofto",
+    twitch_display_name: "Kiofto",
+    twitch_avatar_url: "https://example.test/kiofto.png",
+    placement: 1,
+    status: "finished" as const,
+    igt_ms: 600_000,
+  };
+
+  it("names the winning team of a relay race, not one of its members", () => {
+    const { container } = render(RaceCard, {
+      props: {
+        race: raceWith({
+          status: "finished",
+          participant_count: 2,
+          participant_previews: [
+            { ...member, relay_team_name: "Red Team" },
+            {
+              ...member,
+              id: "u3",
+              twitch_username: "wospince",
+              twitch_display_name: "wospince",
+              relay_team_name: "Red Team",
+            },
+          ],
+        }),
+      },
+    });
+
+    const winner = container.querySelector(".winner-info");
+    expect(winner?.querySelector(".winner-name")?.textContent).toBe("Red Team");
+    // A member's avatar next to the team's name would name them the winner.
+    expect(winner?.querySelector("img")).toBeNull();
+  });
+
+  it("names the winner of a solo race with their avatar", () => {
+    const { container } = render(RaceCard, {
+      props: {
+        race: raceWith({
+          status: "finished",
+          participant_count: 1,
+          participant_previews: [member],
+        }),
+      },
+    });
+
+    const winner = container.querySelector(".winner-info");
+    expect(winner?.querySelector(".winner-name")?.textContent).toBe("Kiofto");
+    expect(winner?.querySelector("img")).not.toBeNull();
+  });
+});

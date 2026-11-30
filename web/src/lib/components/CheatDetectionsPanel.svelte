@@ -1,12 +1,18 @@
 <script lang="ts">
   import type { DebugFlags } from "$lib/api";
-  import type { WsParticipant } from "$lib/websocket";
   import { detectionRows } from "$lib/debugFlags";
   import { formatIgt } from "$lib/dag/popupData";
 
   interface Props {
     detections: Record<string, DebugFlags>;
-    participants: WsParticipant[];
+    // One row per runner, keyed as the detections are (a relay race's live
+    // rows are teams: its runners come from relayRunnerRows).
+    participants: {
+      id: string;
+      twitch_username: string;
+      twitch_display_name: string | null;
+      status: string;
+    }[];
     zoneNames?: Map<string, string> | null;
     // Opens the disqualification flow for a flagged runner, with a
     // suggested reason built from the detected flags.

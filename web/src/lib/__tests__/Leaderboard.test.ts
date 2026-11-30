@@ -351,6 +351,19 @@ describe("Leaderboard: relay team rows", () => {
     expect(line?.getAttribute("title")).toBe("Leyndell, Royal Capital");
   });
 
+  it("keeps the zone out of the holder line's tooltip while run details are hidden", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        showRunDetails: false,
+        participants: [teamRow({ current_zone: "z1" })],
+        zoneNames: new Map([["z1", "Leyndell, Royal Capital"]]),
+      }),
+    });
+    const line = container.querySelector(".zone");
+    expect(line?.textContent).toBe("Kiofto");
+    expect(line?.getAttribute("title") ?? "").toBe("");
+  });
+
   it("a member's profile link opens a new tab and does not select the row", async () => {
     const onToggle = vi.fn();
     const user = {

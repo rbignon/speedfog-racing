@@ -344,8 +344,9 @@
             {:else if holderLine}
               <span
                 class="zone"
-                title={zoneNames?.get(participant.current_zone ?? "") ?? ""}
-                >{holderLine}</span
+                title={zone
+                  ? (zoneNames?.get(participant.current_zone ?? "") ?? "")
+                  : ""}>{holderLine}</span
               >
             {:else if zone}
               <span

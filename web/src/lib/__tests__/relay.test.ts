@@ -16,6 +16,7 @@ import {
   relayMemberLabel,
   relayMemberState,
   relayRuleLine,
+  relayRunnerRows,
   relayStartBlocker,
   teamChoiceOptions,
   teamSlotAction,
@@ -123,6 +124,51 @@ describe("relayCapacity", () => {
   it("falls back to the open-registration maximum, else null", () => {
     expect(relayCapacity(four, 3, true, 30)).toBe(30);
     expect(relayCapacity(four, 3, true, null)).toBeNull();
+  });
+
+  it("never counts more seats than the open-registration maximum", () => {
+    const eleven = Array.from({ length: 11 }, () => team());
+    expect(relayCapacity(eleven, 3, false, 30)).toBe(30);
+    expect(relayCapacity(eleven, 3, false, null)).toBe(33);
+  });
+});
+
+describe("relayRunnerRows", () => {
+  it("lists the runners of the team rows with their own status", () => {
+    const rows = [
+      {
+        id: "t1",
+        twitch_username: "team-t1",
+        twitch_display_name: "Red Team",
+        status: "playing",
+        relay_members: [
+          { participant_id: "m1", name: "Kiofto", status: "playing" },
+          { participant_id: "m2", name: "wospince", status: "disqualified" },
+        ],
+      },
+      {
+        id: "t2",
+        twitch_username: "team-t2",
+        twitch_display_name: "Blue Team",
+        status: "playing",
+        relay_members: [],
+      },
+    ] as never;
+
+    expect(relayRunnerRows(rows)).toEqual([
+      {
+        id: "m1",
+        twitch_username: "Kiofto",
+        twitch_display_name: "Kiofto",
+        status: "playing",
+      },
+      {
+        id: "m2",
+        twitch_username: "wospince",
+        twitch_display_name: "wospince",
+        status: "disqualified",
+      },
+    ]);
   });
 });
 

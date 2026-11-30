@@ -187,7 +187,8 @@
         </div>
         {#if winner}
           <span class="winner-info">
-            {#if winner.twitch_avatar_url}
+            <!-- A relay race is won by a team: its name, and no member's avatar. -->
+            {#if winner.twitch_avatar_url && !winner.relay_team_name}
               <img
                 src={winner.twitch_avatar_url}
                 alt="Winner"
@@ -197,7 +198,9 @@
               <span class="place">1st</span>
             {/if}
             <span class="winner-name"
-              >{winner.twitch_display_name || winner.twitch_username}</span
+              >{winner.relay_team_name ||
+                winner.twitch_display_name ||
+                winner.twitch_username}</span
             >
           </span>
         {:else if race.status === "finished"}

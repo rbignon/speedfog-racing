@@ -54,15 +54,18 @@ export function teamSlotAction(
 }
 
 /** The participant count the header can show as a maximum: teams x size once
- * runners cannot create teams (the race is full when they are), else the
- * open-registration maximum, else null (no maximum). */
+ * runners cannot create teams (the race is full when they are), never above
+ * the open-registration maximum, which the server enforces either way; else
+ * that maximum, else null (no maximum). */
 export function relayCapacity(
   teams: RelayTeam[],
   teamSize: number,
   runnersCreateTeams: boolean,
   maxParticipants: number | null,
 ): number | null {
-  return runnersCreateTeams ? maxParticipants : teams.length * teamSize;
+  if (runnersCreateTeams) return maxParticipants;
+  const seats = teams.length * teamSize;
+  return maxParticipants === null ? seats : Math.min(maxParticipants, seats);
 }
 
 /** Why a relay race cannot start yet, with the server's texts
@@ -185,6 +188,24 @@ export function byLiveRow<T>(
     if (!(row in byRow)) byRow[row] = value;
   }
   return byRow;
+}
+
+/** The runners of a relay race's live rows (its teams), each with their own
+ * id, name and status, for what reads a row per runner. */
+export function relayRunnerRows(rows: WsParticipant[]): {
+  id: string;
+  twitch_username: string;
+  twitch_display_name: string;
+  status: string;
+}[] {
+  return rows.flatMap((row) =>
+    (row.relay_members ?? []).map((member) => ({
+      id: member.participant_id,
+      twitch_username: member.name,
+      twitch_display_name: member.name,
+      status: member.status,
+    })),
+  );
 }
 
 /** Whether a replacement of the live rows needs the REST race re-fetched.
