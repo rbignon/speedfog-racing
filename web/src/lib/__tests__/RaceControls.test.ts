@@ -234,3 +234,33 @@ describe("RaceControls: Start Race", () => {
     },
   );
 });
+
+describe("RaceControls: Disqualifications... in setup", () => {
+  function withParticipants(statuses: string[]): RaceDetail {
+    return race("normal", {
+      participants: statuses.map((status, i) => ({
+        id: `p${i}`,
+        status,
+      })) as unknown as RaceDetail["participants"],
+    });
+  }
+
+  it("offers Disqualifications... in setup when a runner is disqualified", async () => {
+    const { container } = mount(
+      withParticipants(["registered", "disqualified"]),
+      "setup",
+    );
+    await openMenu(container);
+    expect(hasButton(container, "Disqualifications...")).toBe(true);
+    expect(hasButton(container, "Disqualify a runner...")).toBe(false);
+  });
+
+  it("offers no Disqualifications... in setup when nobody is", async () => {
+    const { container } = mount(
+      withParticipants(["registered", "ready"]),
+      "setup",
+    );
+    await openMenu(container);
+    expect(hasButton(container, "Disqualifications...")).toBe(false);
+  });
+});

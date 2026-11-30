@@ -315,6 +315,15 @@
 
   let dropdownItems = $derived.by(() => {
     const items = [];
+    if (
+      raceStatus === "setup" &&
+      race.participants.some((p) => p.status === "disqualified")
+    ) {
+      items.push({
+        label: "Disqualifications...",
+        onclick: () => (showDisqualify = true),
+      });
+    }
     if (raceStatus === "running" || raceStatus === "finished") {
       items.push({
         label: "Disqualify a runner...",
@@ -513,6 +522,7 @@
       {#if showDisqualify}
         <DisqualifyModal
           {race}
+          {raceStatus}
           onDone={(r) => {
             showDisqualify = false;
             onRaceUpdated(r);

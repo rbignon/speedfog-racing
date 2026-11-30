@@ -89,7 +89,10 @@ audit after the race, a report).
 "Disqualify a runner..." in the race controls, or "Disqualify" next to a
 runner in the "Cheat detections" panel, which suggests a reason naming what
 was detected. A reason is required. It works while the race runs and after
-it finishes, and the same people can cancel it from the same dialog.
+it finishes, and the same people can cancel it from the same dialog. A race
+back in setup after a reset, which kept a disqualification, offers
+"Disqualifications..." in the race controls (solo races included): a list of
+the disqualified runners with their cancel buttons, no new disqualification.
 
 - The runner gets the terminal `disqualified` status (see
   `RACE_LIFECYCLE.md`) and stays at the bottom of the standings with a
@@ -114,9 +117,10 @@ it finishes, and the same people can cancel it from the same dialog.
   runner alone. A solo race ignores the scope.
 - A race reset or a daily reroll keeps the disqualification. On a relay race
   it can be cancelled only once the race is back in setup (see `RELAY.md`).
-  Elsewhere, cancelling it restores the previous status and the run, or, if the race restarted in the
-  meantime, lets the runner start over like everyone else. In a race that
-  finished in the meantime, a run that was still going comes back abandoned.
+  Elsewhere, cancelling it restores the previous status and the run, or, if
+  the race restarted in the meantime, lets the runner start over like
+  everyone else. In a race that finished in the meantime, a run that was
+  still going comes back abandoned.
 - In the in-game replay leaderboard of a daily or an event qualifier, a
   disqualified runner's ghost reads DQ at the bottom, never as a live
   runner.

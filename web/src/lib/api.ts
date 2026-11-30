@@ -1166,19 +1166,21 @@ export async function joinRace(
 }
 
 /**
- * Disqualify a participant (race organizer or admin).
+ * Disqualify a participant (race organizer or admin). On a relay race,
+ * `scope` picks the runner alone or the whole team (the server's default).
  */
 export async function disqualifyParticipant(
   raceId: string,
   participantId: string,
   reason: string,
+  scope?: "runner" | "team",
 ): Promise<RaceDetail> {
   const response = await fetch(
     `${API_BASE}/races/${raceId}/participants/${participantId}/disqualify`,
     {
       method: "POST",
       headers: { ...getAuthHeaders(), "Content-Type": "application/json" },
-      body: JSON.stringify({ reason }),
+      body: JSON.stringify(scope ? { reason, scope } : { reason }),
     },
   );
   return handleResponse<RaceDetail>(response);

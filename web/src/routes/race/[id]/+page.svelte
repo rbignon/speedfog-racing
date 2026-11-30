@@ -1732,6 +1732,7 @@
         {#if disqualifyTarget}
           <DisqualifyModal
             race={initialRace}
+            {raceStatus}
             preselectedId={disqualifyTarget.id}
             suggestedReason={disqualifyTarget.reason}
             onDone={(r) => {

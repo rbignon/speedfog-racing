@@ -9,7 +9,8 @@
     danger?: boolean;
     loading?: boolean;
     error?: string | null;
-    onConfirm: () => void;
+    /** Without it the dialog has no confirm button (a list to act on). */
+    onConfirm?: () => void;
     onCancel: () => void;
     children?: Snippet;
   }
@@ -56,13 +57,15 @@
       <button class="btn btn-secondary" onclick={onCancel} disabled={loading}>
         {cancelLabel}
       </button>
-      <button
-        class="btn {danger ? 'btn-danger' : 'btn-primary'}"
-        onclick={onConfirm}
-        disabled={loading}
-      >
-        {loading ? "Loading..." : confirmLabel}
-      </button>
+      {#if onConfirm}
+        <button
+          class="btn {danger ? 'btn-danger' : 'btn-primary'}"
+          onclick={onConfirm}
+          disabled={loading}
+        >
+          {loading ? "Loading..." : confirmLabel}
+        </button>
+      {/if}
     </div>
   </div>
 </div>
