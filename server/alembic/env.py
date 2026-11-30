@@ -46,6 +46,7 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        transaction_per_migration=True,
     )
 
     with context.begin_transaction():
@@ -53,8 +54,19 @@ def run_migrations_offline() -> None:
 
 
 def do_run_migrations(connection: Connection) -> None:
-    """Run migrations with connection."""
-    context.configure(connection=connection, target_metadata=target_metadata)
+    """Run migrations with connection.
+
+    One transaction per migration: the deploy migrates while the previous
+    release still serves, so a migration's table locks must end with it. Held
+    until the end of the whole chain, a long exclusive lock on one table
+    followed by a later migration's lock on another deadlocks against any
+    request that reads the two tables the other way round.
+    """
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        transaction_per_migration=True,
+    )
 
     with context.begin_transaction():
         context.run_migrations()
