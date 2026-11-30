@@ -36,6 +36,7 @@ from speedfog_racing.schemas import (
 )
 from speedfog_racing.services import get_pool
 from speedfog_racing.services.pool_service import format_pool_display_name
+from speedfog_racing.services.relay import without_relay
 from speedfog_racing.services.seed_nodes import SeedNodes, load_seed_nodes
 from speedfog_racing.services.seed_pack_service import (
     MOD_DLL_UNAVAILABLE_DETAIL,
@@ -146,7 +147,7 @@ def _build_detail_response(
         seed_total_layers=seed.total_layers,
         seed_total_nodes=seed.graph_json.get("total_nodes") if seed.graph_json else None,
         seed_total_paths=seed.graph_json.get("total_paths") if seed.graph_json else None,
-        graph_json=seed.graph_json,
+        graph_json=without_relay(seed.graph_json),
         pool_config=PoolConfig(**raw_config) if raw_config else None,
         invalidated=session.invalidated_at is not None,
         invalidation_reason=session.invalidation_reason,

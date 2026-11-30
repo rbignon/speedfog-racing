@@ -11,11 +11,17 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from speedfog_racing.database import Base, get_db
 from speedfog_racing.main import app
 from speedfog_racing.models import Race, Seed, SeedStatus, User, UserRole
-from speedfog_racing.services.relay import relay_flags, relay_warp_flag, seed_has_relay
+from speedfog_racing.services.relay import (
+    relay_flags,
+    relay_warp_flag,
+    seed_has_relay,
+    without_relay,
+)
 from speedfog_racing.services.seed_service import assign_seed_to_race, get_available_seed
+from speedfog_racing.websocket.race.spectator import build_seed_info
 from speedfog_racing.websocket.schemas import RelayFlags
 from tests import relay_fixtures as _relay_fixtures
-from tests.relay_fixtures import RELAY_BLOCK
+from tests.relay_fixtures import RELAY_BLOCK, relay_graph
 
 relay_races_on = _relay_fixtures.relay_races_on
 
@@ -69,6 +75,28 @@ def test_relay_flags_are_the_integers_of_the_block_without_the_count():
     assert "loot" not in flags and "warp_flag_count" not in flags
     assert RelayFlags(**flags).travel_lock_flag == 1050290503
     assert relay_flags(_plain_graph()) is None
+
+
+def test_a_graph_without_its_relay_block_keeps_everything_else():
+    plain = {"nodes": {"start": {"layer": 0}}, "total_layers": 4}
+    graph = relay_graph(plain)
+
+    assert without_relay(graph) == plain
+    # The stored graph still holds the block the server reads its flags and loot from.
+    assert seed_has_relay(graph)
+    # Nothing to leave out: the graph itself, no copy.
+    assert without_relay(plain) is plain
+
+
+def test_a_spectator_is_sent_no_relay_block():
+    """The block's loot table names what each boss gives: no web client gets it."""
+    graph = relay_graph({"nodes": {"start": {"layer": 0}}, "total_layers": 4})
+    race = Race(seed=Seed(graph_json=graph, total_layers=4))
+
+    info = build_seed_info(race)
+
+    assert info.graph_json == {"nodes": {"start": {"layer": 0}}, "total_layers": 4}
+    assert seed_has_relay(race.seed.graph_json)
 
 
 def test_the_warp_before_any_gate_is_the_chapel_warp():

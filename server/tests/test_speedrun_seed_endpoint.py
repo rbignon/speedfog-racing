@@ -112,6 +112,22 @@ def _naive(value: str) -> datetime:
     return datetime.fromisoformat(value).replace(tzinfo=None)
 
 
+async def test_seed_page_graph_leaves_the_relay_block_out(test_client, async_session, pools):
+    """A seed built with the relay plugin carries each boss's reward in its
+    graph: the page's map gets the graph without that block."""
+    graph = {"nodes": {"start": {"layer": 0}}, "total_layers": 15}
+    async with async_session() as db:
+        a = await _user(db, "a")
+        seed = await _seed(db, "5eed00000001")
+        seed.graph_json = {**graph, "relay": {"lock_flag": 1050290500, "loot": {"10000800": {}}}}
+        await _add_run(db, user=a, igt_ms=1000, minute=1, seed=seed)
+        await db.commit()
+
+    data = await _page(test_client, "5eed00000001")
+
+    assert (data["public"], data["graph_json"]) == (True, graph)
+
+
 async def test_seed_page_lists_runs_ranked_with_graph(test_client, async_session, pools):
     graph = {"nodes": {"start": {"layer": 0}}, "total_layers": 15}
     history = [{"node_id": "start", "igt_ms": 0, "weapons": [{"ids": [1000001], "ticks": 5}]}]

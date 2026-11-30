@@ -35,6 +35,7 @@ from speedfog_racing.schemas import (
 from speedfog_racing.services import get_pool
 from speedfog_racing.services.livesplit_service import pick_references, reference_arrivals
 from speedfog_racing.services.pool_service import format_pool_display_name
+from speedfog_racing.services.relay import without_relay
 from speedfog_racing.services.seed_service import has_fresh_speedrun_seed
 from speedfog_racing.services.set_seed_service import (
     SeedLookupError,
@@ -141,7 +142,7 @@ async def get_seed_page(
             if user is not None
             else None
         ),
-        graph_json=found.graph_json if replayability.public else None,
+        graph_json=without_relay(found.graph_json) if replayability.public else None,
         runs=await build_seed_runs(
             db, shown_runs, shown_unranked, replayable=replayability.replayable
         ),

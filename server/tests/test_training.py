@@ -756,6 +756,37 @@ async def test_list_training_sessions_api(test_client, training_user, training_s
         assert data[0]["pool_display_name"] == "Standard"
 
 
+async def _add_relay_block(async_session, seed_id) -> None:
+    """Give the seed the block a build with the relay plugin writes."""
+    async with async_session() as db:
+        seed = await db.get(Seed, seed_id)
+        seed.graph_json = {
+            **seed.graph_json,
+            "relay": {"lock_flag": 1050290500, "loot": {"10000800": {"runes": 13000}}},
+        }
+        await db.commit()
+
+
+@pytest.mark.asyncio
+async def test_training_detail_graph_leaves_the_relay_block_out(
+    test_client, training_user, training_seed, async_session
+):
+    await _add_relay_block(async_session, training_seed.id)
+    async with test_client as client:
+        create_resp = await client.post(
+            "/api/training",
+            json={"pool_name": "training_standard"},
+            headers={"Authorization": f"Bearer {training_user.api_token}"},
+        )
+        resp = await client.get(
+            f"/api/training/{create_resp.json()['id']}",
+            headers={"Authorization": f"Bearer {training_user.api_token}"},
+        )
+
+    graph = resp.json()["graph_json"]
+    assert graph["nodes"] and "relay" not in graph
+
+
 @pytest.mark.asyncio
 async def test_get_training_session_detail_api(test_client, training_user, training_seed):
     """GET /api/training/{id} returns detail with graph_json."""
@@ -2275,6 +2306,19 @@ def test_training_spectator_anonymous(training_ws_client, training_session_data)
         assert msg["type"] == "race_state"
         assert msg["seed"] is not None
         assert len(msg["participants"]) == 1
+
+
+def test_training_spectator_is_sent_no_relay_block(
+    training_ws_client, training_session_data, training_seed, async_session
+):
+    asyncio.run(_add_relay_block(async_session, training_seed.id))
+    sid = training_session_data["session_id"]
+
+    with training_ws_client.websocket_connect(f"/ws/training/{sid}/spectate") as ws:
+        ws.send_json({"type": "auth"})
+        graph = ws.receive_json()["seed"]["graph_json"]
+
+    assert graph["nodes"] and "relay" not in graph
 
 
 def test_training_spectator_owner(training_ws_client, training_session_data):

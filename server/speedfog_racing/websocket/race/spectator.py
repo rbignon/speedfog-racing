@@ -37,7 +37,7 @@ from speedfog_racing.services.chat_access import (
 )
 from speedfog_racing.services.event_service import leaderboard_points
 from speedfog_racing.services.i18n import translate_graph_json
-from speedfog_racing.services.relay import leaderboard_entries
+from speedfog_racing.services.relay import leaderboard_entries, without_relay
 from speedfog_racing.websocket.handler import BaseSpectatorHandler, close_evicted
 from speedfog_racing.websocket.race.manager import (
     SEND_TIMEOUT,
@@ -95,8 +95,10 @@ def build_seed_info(
     total_paths = graph_json.get("total_paths", 0)
 
     graph = seed.graph_json
-    if graph is not None and locale != "en":
-        graph = translate_graph_json(graph, locale)
+    if graph is not None:
+        graph = without_relay(graph)
+        if locale != "en":
+            graph = translate_graph_json(graph, locale)
 
     return SeedInfo(
         seed_id=str(seed.id),

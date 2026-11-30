@@ -88,6 +88,16 @@ def seed_has_relay(graph_json: Mapping[str, Any]) -> bool:
     return relay_flags(graph_json) is not None
 
 
+def without_relay(graph_json: dict[str, Any]) -> dict[str, Any]:
+    """The graph as a web client may read it: its ``relay`` block left out. The
+    block's ``loot`` names what each boss gives, and no page reads the block (a
+    mod gets its flags in ``RelayInfo`` and its loot in ``relay_loot``). The
+    graph itself, not a copy, when it carries no block."""
+    if "relay" not in graph_json:
+        return graph_json
+    return {key: value for key, value in graph_json.items() if key != "relay"}
+
+
 def relay_seed_clause() -> ColumnElement[bool]:
     """SQL twin of ``seed_has_relay``: reads ``Seed.relay``, which the pool scan
     sets when it adds the seed, so no query parses a graph."""

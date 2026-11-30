@@ -14,6 +14,7 @@ from speedfog_racing.auth import get_user_by_token
 from speedfog_racing.config import settings
 from speedfog_racing.models import TrainingSession, TrainingSessionStatus
 from speedfog_racing.services.i18n import translate_graph_json
+from speedfog_racing.services.relay import without_relay
 from speedfog_racing.websocket.handler import BaseSpectatorHandler
 from speedfog_racing.websocket.schemas import (
     RaceInfo,
@@ -133,8 +134,10 @@ async def _send_initial_state(
     )
 
     graph_json = seed.graph_json if seed else None
-    if graph_json is not None and locale != "en":
-        graph_json = translate_graph_json(graph_json, locale)
+    if graph_json is not None:
+        graph_json = without_relay(graph_json)
+        if locale != "en":
+            graph_json = translate_graph_json(graph_json, locale)
 
     message = RaceStateMessage(
         race=RaceInfo(
