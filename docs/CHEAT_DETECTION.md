@@ -113,8 +113,10 @@ the disqualified runners with their cancel buttons, no new disqualification.
   are not taken back automatically: admins revoke them by hand.
 - On a relay race a disqualification has a `scope`: `team` (the default) puts
   the runner's whole team out, `runner` only the runner, through the same path
-  as an abandon (the team plays on; see `RELAY.md`). The ban always takes the
-  runner alone. A solo race ignores the scope.
+  as an abandon (the team plays on; see `RELAY.md`). A runner disqualified
+  alone can later take their team out with a `team` disqualification, without
+  sanctioning anyone else. The ban always takes the runner alone. A solo race
+  ignores the scope.
 - A race reset or a daily reroll keeps the disqualification. On a relay race
   it can be cancelled only once the race is back in setup (see `RELAY.md`).
   Elsewhere, cancelling it restores the previous status and the run, or, if

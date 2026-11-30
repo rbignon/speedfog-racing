@@ -63,6 +63,7 @@ describe("invite page", () => {
           placeholder: false,
           first_runner_id: null,
           member_ids: ["a", "b"],
+          status: "registered",
         },
         {
           id: "t2",
@@ -71,6 +72,7 @@ describe("invite page", () => {
           placeholder: false,
           first_runner_id: null,
           member_ids: ["c"],
+          status: "registered",
         },
       ],
     });
@@ -96,6 +98,7 @@ describe("invite page", () => {
           placeholder: true,
           first_runner_id: null,
           member_ids: [],
+          status: "registered",
         },
       ],
     });

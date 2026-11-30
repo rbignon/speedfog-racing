@@ -616,6 +616,8 @@ class RelayTeamOut(BaseModel):
     placeholder: bool
     first_runner_id: UUID | None = None
     member_ids: list[UUID] = []
+    # The team's own status, as a runner's (a disqualified team is out).
+    status: ParticipantStatus
 
 
 class RaceDetailResponse(BaseModel):

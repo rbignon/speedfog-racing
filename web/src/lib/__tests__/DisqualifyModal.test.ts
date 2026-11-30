@@ -139,3 +139,63 @@ describe("DisqualifyModal: cancel buttons", () => {
     expect(button(container, "Disqualify")).toBeUndefined();
   });
 });
+
+describe("DisqualifyModal: a runner disqualified alone", () => {
+  function relayRace(teamStatus: string): RaceDetail {
+    return {
+      id: "race-1",
+      relay_team_size: 3,
+      relay_teams: [{ id: "t1", status: teamStatus }],
+      participants: [
+        { ...participant("p0", "runner0", "playing"), relay_team_id: "t1" },
+        {
+          ...participant("p1", "runner1", "disqualified"),
+          relay_team_id: "t1",
+        },
+      ],
+    } as unknown as RaceDetail;
+  }
+
+  function runnerOptions(container: HTMLElement): string[] {
+    return [...container.querySelectorAll("select option")]
+      .map((o) => (o as HTMLOptionElement).value)
+      .filter(Boolean);
+  }
+
+  it("is offered for the team kind while their team plays", async () => {
+    const { container, getByLabelText } = mount(
+      relayRace("playing"),
+      "running",
+    );
+    expect(runnerOptions(container)).toEqual(["p0", "p1"]);
+    await fireEvent.click(
+      getByLabelText(/This runner only: the team plays on/),
+    );
+    expect(runnerOptions(container)).toEqual(["p0"]);
+  });
+
+  it("is left out once their team is disqualified", () => {
+    const { container } = mount(relayRace("disqualified"), "running");
+    expect(runnerOptions(container)).toEqual(["p0"]);
+  });
+
+  it("takes their team out with the team kind", async () => {
+    const { container } = render(DisqualifyModal, {
+      props: {
+        race: relayRace("playing"),
+        raceStatus: "running",
+        preselectedId: "p1",
+        suggestedReason: "team gained",
+        onDone: () => {},
+        onClose: () => {},
+      },
+    });
+    await fireEvent.click(button(container, "Disqualify")!);
+    expect(disqualifyParticipant).toHaveBeenCalledWith(
+      "race-1",
+      "p1",
+      "team gained",
+      "team",
+    );
+  });
+});

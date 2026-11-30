@@ -496,6 +496,55 @@ def test_the_discord_line_names_the_team_on_a_team_disqualification(
     ]
 
 
+def test_a_runner_disqualified_alone_can_take_their_team_out_later(
+    monkeypatch, integration_client, trio, trio_mods
+):
+    fire = MagicMock()
+    monkeypatch.setattr(races_api, "fire_disqualification_notification", fire)
+    cheater = _member(trio, 0, 1)["participant_id"]
+    first = _disqualify(integration_client, trio, 0, 1, scope="runner", reason="Flags")
+    assert first.status_code == 200, first.json()
+
+    response = _disqualify(integration_client, trio, 0, 1, scope="team", reason="Team gained")
+
+    assert response.status_code == 200, response.json()
+    assert load_team(trio).status == ParticipantStatus.DISQUALIFIED
+    statuses = _statuses(load_members(trio))
+    assert statuses.pop(cheater) == ParticipantStatus.DISQUALIFIED
+    assert set(statuses.values()) == {ParticipantStatus.ABANDONED}
+    # Their own disqualification stands as it was given.
+    row = next(m for m in load_members(trio) if str(m.id) == cheater)
+    assert row.disqualification_reason == "Flags"
+    # The announcement carries the team disqualification's reason.
+    last = fire.call_args_list[-1].kwargs
+    assert (last["reason"], last["team_out"]) == ("Team gained", trio["teams"][0]["name"])
+    team_row = next(t for t in response.json()["relay_teams"] if t["id"] == trio["teams"][0]["id"])
+    assert team_row["status"] == "disqualified"
+
+
+def test_a_team_already_disqualified_refuses_another_team_disqualification(
+    integration_client, trio, trio_mods
+):
+    assert _disqualify(integration_client, trio, 0, 1, scope="team").status_code == 200
+
+    response = _disqualify(integration_client, trio, 0, 1, scope="team")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Already disqualified"
+
+
+def test_a_runner_disqualified_alone_refuses_the_runner_scope_again(
+    integration_client, trio, trio_mods
+):
+    assert _disqualify(integration_client, trio, 0, 1, scope="runner").status_code == 200
+
+    response = _disqualify(integration_client, trio, 0, 1, scope="runner")
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Already disqualified"
+    assert load_team(trio).status != ParticipantStatus.DISQUALIFIED
+
+
 CANCEL_REFUSED = (
     "A disqualification on a relay race can only be cancelled once the race is back in setup"
 )

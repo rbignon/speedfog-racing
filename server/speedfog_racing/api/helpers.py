@@ -139,6 +139,7 @@ def relay_team_out(team: RelayTeam, participants: Sequence[Participant]) -> Rela
         placeholder=team.placeholder,
         first_runner_id=team.first_runner_id,
         member_ids=[p.id for p in participants if p.relay_team_id == team.id],
+        status=team.status,
     )
 
 

@@ -26,9 +26,6 @@
     onClose,
   }: Props = $props();
 
-  let eligible = $derived(
-    race.participants.filter((p) => p.status !== "disqualified"),
-  );
   let isRelay = $derived(race.relay_team_size != null);
   // After a reset the race is back in setup with its disqualifications kept:
   // the dialog then only lists them, to cancel.
@@ -41,6 +38,25 @@
   let selectedId = $state(untrack(() => preselectedId ?? ""));
   let reason = $state(untrack(() => suggestedReason));
   let scope = $state<"runner" | "team">("team");
+  let disqualifiedTeams = $derived(
+    new Set(
+      (race.relay_teams ?? [])
+        .filter((t) => t.status === "disqualified")
+        .map((t) => t.id),
+    ),
+  );
+  // The team kind also takes a member disqualified alone before: their team
+  // then goes out on their account (never one already disqualified).
+  let eligible = $derived(
+    race.participants.filter(
+      (p) =>
+        p.status !== "disqualified" ||
+        (isRelay &&
+          scope === "team" &&
+          p.relay_team_id != null &&
+          !disqualifiedTeams.has(p.relay_team_id)),
+    ),
+  );
   let loading = $state(false);
   let error = $state<string | null>(null);
 
@@ -49,7 +65,7 @@
   }
 
   async function confirm() {
-    if (!selectedId) {
+    if (!eligible.some((p) => p.id === selectedId)) {
       error = "Pick a runner.";
       return;
     }
@@ -109,7 +125,11 @@
       <select bind:value={selectedId}>
         <option value="" disabled>Choose a runner</option>
         {#each eligible as p (p.id)}
-          <option value={p.id}>{runnerName(p)}</option>
+          <option value={p.id}
+            >{runnerName(p)}{p.status === "disqualified"
+              ? " (disqualified alone)"
+              : ""}</option
+          >
         {/each}
       </select>
     </label>

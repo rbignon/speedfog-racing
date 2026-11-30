@@ -209,6 +209,8 @@ export interface RelayTeam {
   /** The runner the team starts with; null exactly when it has no member. */
   first_runner_id: string | null;
   member_ids: string[];
+  /** The team's own status, as a runner's (a disqualified team is out). */
+  status: ParticipantStatus;
 }
 
 export interface RaceDetail extends Race {

@@ -1322,17 +1322,27 @@ async def disqualify_relay_member(
     end abandoned). Otherwise only the runner: the same path as an abandon
     (a baton they held is free, the team plays on, and goes out ABANDONED
     only with its last member in; a finished team keeps its result). The
-    request session then reads
-    the race again, the participant included, for ``after_disqualification_change``.
+    request session then reads the race again, the participant included,
+    for ``after_disqualification_change``.
 
-    400 ``Already disqualified`` for a member disqualified already;
-    ``only_in_race`` (a ban) instead leaves alone a member already out by the
-    time the locks are held. Returns whether the member was disqualified.
+    ``team`` on a member already disqualified alone puts their team out the
+    same way, their own row left as it was. 400 ``Already disqualified`` for
+    a member disqualified already otherwise (the runner kind, or their team
+    disqualified too); ``only_in_race`` (a ban) instead leaves alone a member
+    already out by the time the locks are held. Returns whether the member or
+    their team was disqualified.
     """
 
     def disqualify_member(relay_team: RelayTeam, member: Participant) -> bool:
         if only_in_race and member.status in TERMINAL_PARTICIPANT_STATUSES:
             return False
+        if (
+            team
+            and member.status == ParticipantStatus.DISQUALIFIED
+            and relay_team.status != ParticipantStatus.DISQUALIFIED
+        ):
+            # Disqualified alone before: the team goes out on their account.
+            return True
         try:
             disqualify(member, by_id=by_id, reason=reason, now=now)
         except ValueError:
@@ -1416,7 +1426,7 @@ async def disqualify_participant(
             ) from None
         await db.commit()
     await after_disqualification_change(
-        db, race_id, participant, by=user, cancelled=False, team_out=team_out
+        db, race_id, participant, by=user, cancelled=False, team_out=team_out, reason=request.reason
     )
     race = await _get_race_or_404(
         db, race_id, load_participants=True, load_casters=True, load_invites=True
@@ -1496,10 +1506,13 @@ async def after_disqualification_change(
     by: User,
     cancelled: bool,
     team_out: str | None = None,
+    reason: str | None = None,
 ) -> None:
     """Post-commit effects of a disqualification or its cancellation.
     ``team_out``: the name of the relay team a disqualification put out, for
-    the notification."""
+    the notification; ``reason``: the one to announce when it is not the
+    participant's own (a relay team put out on account of a member
+    disqualified alone before)."""
     from speedfog_racing.rewards.service import RewardsService  # noqa: PLC0415
     from speedfog_racing.services.daily_streak_service import (
         backfill_user,
@@ -1544,7 +1557,7 @@ async def after_disqualification_change(
         race_name=race.name,
         race_id=str(race_id),
         player_name=display,
-        reason=None if cancelled else participant.disqualification_reason,
+        reason=None if cancelled else (reason or participant.disqualification_reason),
         by_name=by.twitch_display_name or by.twitch_username,
         cancelled=cancelled,
         team_out=team_out,

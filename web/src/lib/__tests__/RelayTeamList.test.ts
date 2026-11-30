@@ -43,6 +43,7 @@ function team(over: Partial<RelayTeam>): RelayTeam {
     placeholder: false,
     first_runner_id: null,
     member_ids: [],
+    status: "registered",
     ...over,
   };
 }
