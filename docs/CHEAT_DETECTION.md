@@ -71,7 +71,8 @@ wire names and carry the same human-readable labels.
    Normal practice sessions skip all of it.
 4. **Web.** The race page shows a "Flagged" chip in the leaderboard (on a
    relay race, on the row of the runner's team) and a
-   "Cheat detections" panel, to the organizer and admins only. /admin lists
+   "Cheat detections" panel, to the organizer and admins only (it names the
+   runner, a relay race's too: its rows come from the teams' members). /admin lists
    every detection in the Cheat tab (`GET /api/admin/cheat-detections`),
    race participants and ranked solo runs together, most recent first: a
    race row links its race page, a solo row (`session_id`, named like its
