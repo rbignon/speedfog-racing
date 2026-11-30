@@ -15199,8 +15199,11 @@ mod tests {
     #[test]
     fn a_member_back_from_another_character_gets_the_finish_flag() {
         let t0 = Instant::now();
-        // B: on another character when the team finishes (the IGT guard
-        // reads the race save wrong from then on), then back.
+        // B: on another character (another token) when the team finishes,
+        // then back. The `wrong_save` set here does not outlive the return:
+        // the IGT guard's own recovery lifts it at the return's loading exit
+        // (the race save's IGT reads on from where it was), so B does not
+        // cover a wrong save of the IGT guard on the race save. C does.
         let mut m = finish_receiver(t0);
         m.wrong_save = true;
         team_finished(&mut m, t0, 950);
