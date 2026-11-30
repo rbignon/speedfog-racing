@@ -14,14 +14,14 @@ use crate::core::countdown::{
     countdown_frame, countdown_layout, ring_arc, GlyphLabel, COUNTDOWN_FONT_ATLAS_PX,
     DIGIT_INK_CENTER,
 };
-use crate::core::format::{LeaderboardMode, LeaderboardView};
+use crate::core::format::{holder_column, LeaderboardMode, LeaderboardView};
 use crate::core::item_banner::{
-    banner_layout_for, relay_block_bounds, relay_block_layout, write_seconds_left,
-    RelayBlockWidths, GRADIENT_ALPHA,
+    backdrop_band, banner_layout_for, relay_block_bounds, relay_block_layout, write_seconds_left,
+    BackdropBand, RelayBlockWidths, BAND_ALPHA,
 };
 use crate::core::item_feed::FeedTone;
 use crate::core::protocol::{ParticipantStatus, RaceStatus};
-use crate::core::relay_view::{BlockTone, MENU_TITLE};
+use crate::core::relay_view::{BlockTone, MENU_TITLE, PANEL_LABEL};
 use crate::core::write_participant_right_text;
 use crate::profile_span;
 
@@ -46,6 +46,16 @@ const BANNER_BODY_ATLAS_PX: f32 = 32.0;
 const TITLE_CUT_SHARE: f32 = 0.8;
 /// Stands for the seconds left on a pending ink's row (`render_item_reminders`).
 const INK_PENDING_LABEL: &str = "pending";
+
+/// What a relay team's leaderboard row draws for its names, cut on refresh
+/// (`refresh_leaderboard_cache`): the team's, its holder's (empty for none)
+/// and where the holders' column starts, from the name's left.
+#[derive(Clone, Copy)]
+struct TeamRow<'a> {
+    name: &'a str,
+    holder: &'a str,
+    holder_offset: f32,
+}
 
 impl ImguiRenderLoop for RaceTracker {
     fn initialize<'a>(
@@ -522,10 +532,10 @@ impl RaceTracker {
     }
 
     /// Race item banner, top-centre under the game's compass: the icon, the
-    /// uppercase title, a line and a detail, over a gradient from the top
-    /// edge. Sizes come from the display every frame; the faces are scaled
-    /// from their atlas size. Text goes through a full-screen click-through
-    /// window, like the countdown glyphs.
+    /// uppercase title, a line and a detail, over a backdrop band the width
+    /// of the widest of them. Sizes come from the display every frame; the
+    /// faces are scaled from their atlas size. Text goes through a
+    /// full-screen click-through window, like the countdown glyphs.
     fn render_item_banner(&self, ui: &hudhook::imgui::Ui) {
         let Some(banner) = self.machine.item_banner() else {
             return;
@@ -550,17 +560,6 @@ impl RaceTracker {
         let c = &self.cached_colors;
         let [dw, dh] = ui.io().display_size;
         let layout = banner_layout_for([dw, dh], !banner.icon.is_empty());
-
-        let edge = fade([c.ground[0], c.ground[1], c.ground[2], GRADIENT_ALPHA]);
-        let clear = [c.ground[0], c.ground[1], c.ground[2], 0.0];
-        ui.get_background_draw_list().add_rect_filled_multicolor(
-            [0.0, 0.0],
-            [dw, layout.gradient_height],
-            edge,
-            edge,
-            clear,
-            clear,
-        );
 
         let title_color = fade(match banner.tone {
             FeedTone::Malus => c.danger,
@@ -587,8 +586,11 @@ impl RaceTracker {
             .size([dw, dh], Condition::Always)
             .flags(flags)
             .build(|| {
+                // The widest thing drawn: the band is flat behind it.
+                let mut width = 0.0f32;
                 if let Some(texture) = icon {
                     let size = layout.icon_size;
+                    width = size;
                     let x = layout.center_x - size * 0.5;
                     let d = ui.get_window_draw_list();
                     // Dark halo: the icon again, offset, tinted black.
@@ -616,7 +618,7 @@ impl RaceTracker {
                 {
                     let _font = ui.push_font(fonts.banner_title);
                     ui.set_window_font_scale(layout.title_px / BANNER_TITLE_ATLAS_PX);
-                    draw_tracked_centered(
+                    width = width.max(draw_tracked_centered(
                         ui,
                         &banner.title,
                         layout.center_x,
@@ -625,11 +627,11 @@ impl RaceTracker {
                         layout.shadow,
                         title_color,
                         shadow_color,
-                    );
+                    ));
                 }
                 let _font = ui.push_font(fonts.banner_body);
                 ui.set_window_font_scale(layout.line_px / BANNER_BODY_ATLAS_PX);
-                draw_centered(
+                width = width.max(draw_centered(
                     ui,
                     &banner.line,
                     layout.center_x,
@@ -637,10 +639,11 @@ impl RaceTracker {
                     layout.shadow,
                     fade(c.text),
                     shadow_color,
-                );
-                if !banner.detail.is_empty() {
+                ));
+                let detail = !banner.detail.is_empty();
+                if detail {
                     ui.set_window_font_scale(layout.detail_px / BANNER_BODY_ATLAS_PX);
-                    draw_centered(
+                    width = width.max(draw_centered(
                         ui,
                         &banner.detail,
                         layout.center_x,
@@ -648,9 +651,24 @@ impl RaceTracker {
                         layout.shadow,
                         fade(c.text_disabled),
                         shadow_color,
-                    );
+                    ));
                 }
                 ui.set_window_font_scale(1.0);
+                let half = width * 0.5;
+                draw_backdrop_band(
+                    ui,
+                    &backdrop_band(
+                        [dw, dh],
+                        [
+                            layout.center_x - half,
+                            layout.icon_y,
+                            layout.center_x + half,
+                            layout.bottom(detail),
+                        ],
+                    ),
+                    c.ground,
+                    alpha,
+                );
             });
     }
 
@@ -682,17 +700,6 @@ impl RaceTracker {
         let hint = self.machine.relay_menu_hint();
         let selected = self.machine.relay_menu_selected();
         let progress = self.machine.relay_hold_progress(now).clamp(0.0, 1.0);
-
-        let edge = [c.ground[0], c.ground[1], c.ground[2], GRADIENT_ALPHA];
-        let clear = [c.ground[0], c.ground[1], c.ground[2], 0.0];
-        ui.get_background_draw_list().add_rect_filled_multicolor(
-            [0.0, 0.0],
-            [dw, layout.gradient_height],
-            edge,
-            edge,
-            clear,
-            clear,
-        );
 
         let shadow_color = [0.0, 0.0, 0.0, 0.9];
         let _pad = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
@@ -782,6 +789,23 @@ impl RaceTracker {
                         detail: cuts.width(CUT_DETAIL),
                         rows: rows_width,
                     },
+                );
+                // The band also backs the title's letter spacing, which the
+                // rows' box leaves out.
+                let title_half = cuts.tracked(CUT_TITLE).2 * 0.5;
+                draw_backdrop_band(
+                    ui,
+                    &backdrop_band(
+                        [dw, dh],
+                        [
+                            bounds[0].min(layout.center_x - title_half),
+                            bounds[1],
+                            bounds[2].max(layout.center_x + title_half),
+                            bounds[3],
+                        ],
+                    ),
+                    c.ground,
+                    1.0,
                 );
 
                 // Second pass: draw.
@@ -926,17 +950,6 @@ impl RaceTracker {
         let [r, g, b, a] = c.text;
         let line_color = [r, g, b, a * line_alpha];
 
-        let edge = [c.ground[0], c.ground[1], c.ground[2], GRADIENT_ALPHA];
-        let clear = [c.ground[0], c.ground[1], c.ground[2], 0.0];
-        ui.get_background_draw_list().add_rect_filled_multicolor(
-            [0.0, 0.0],
-            [dw, layout.gradient_height],
-            edge,
-            edge,
-            clear,
-            clear,
-        );
-
         let shadow_color = [0.0, 0.0, 0.0, 0.9];
         let line_shadow = [0.0, 0.0, 0.0, 0.9 * line_alpha];
         let _pad = ui.push_style_var(StyleVar::WindowPadding([0.0, 0.0]));
@@ -988,7 +1001,10 @@ impl RaceTracker {
                     line_shadow,
                 );
                 ui.set_window_font_scale(layout.detail_px / BANNER_BODY_ATLAS_PX);
-                if !detail.is_empty() {
+                // The widest thing drawn: the band is flat behind it.
+                let mut width = cuts.tracked(CUT_TITLE).2.max(cuts.width(CUT_LINE));
+                let has_detail = !detail.is_empty();
+                if has_detail {
                     cuts.update(
                         CUT_DETAIL,
                         ui,
@@ -996,6 +1012,7 @@ impl RaceTracker {
                         layout.text_max_width,
                         layout.detail_px,
                     );
+                    width = width.max(cuts.width(CUT_DETAIL));
                     draw_shadowed(
                         ui,
                         cuts.text(CUT_DETAIL),
@@ -1006,7 +1023,8 @@ impl RaceTracker {
                         shadow_color,
                     );
                 }
-                if hold_bar && !detail.is_empty() {
+                if hold_bar && has_detail {
+                    width = width.max(layout.menu_width);
                     let draw = ui.get_window_draw_list();
                     let x0 = layout.center_x - layout.menu_width * 0.5;
                     let x1 = x0 + layout.menu_width;
@@ -1021,17 +1039,32 @@ impl RaceTracker {
                         .build();
                 }
                 ui.set_window_font_scale(1.0);
+                let half = width * 0.5;
+                draw_backdrop_band(
+                    ui,
+                    &backdrop_band(
+                        [dw, dh],
+                        [
+                            layout.center_x - half,
+                            layout.title_y,
+                            layout.center_x + half,
+                            layout.wait_bottom(has_detail, hold_bar),
+                        ],
+                    ),
+                    c.ground,
+                    1.0,
+                );
             });
     }
 
-    /// The panel's BATON line: "BATON" in fog, who holds it, the runner's
-    /// own counter, and the key hint right aligned, all on the mono face.
-    /// Nothing while the view is empty (setup, a runner out, a team over).
+    /// The panel's relay line: its label in fog, the runner's own counter,
+    /// and the key hint right aligned, all on the mono face. Nothing while
+    /// the view is empty (setup, a runner out, a team over).
     fn render_relay_line(&self, ui: &hudhook::imgui::Ui, max_width: f32, bufs: &mut RenderBuffers) {
         let Some(view) = self
             .machine
             .relay_view()
-            .filter(|view| !view.baton_who.is_empty())
+            .filter(|view| !view.own_count.is_empty())
         else {
             return;
         };
@@ -1044,25 +1077,15 @@ impl RaceTracker {
         let gap = ui.calc_text_size(" ")[0];
         let cuts = &mut bufs.relay_line_cuts;
         let px = ui.text_line_height();
-        cuts.update(LINE_LABEL, ui, "BATON", max_width, px);
-        cuts.update(LINE_COUNT, ui, &view.baton_count, max_width * 0.5, px);
+        cuts.update(LINE_LABEL, ui, PANEL_LABEL, max_width, px);
         cuts.update(LINE_HINT, ui, hint, max_width * 0.4, px);
-        // The holder's name is the one text whose length is the server's
-        // word: it gets what the others leave.
-        let who_max = max_width
-            - cuts.width(LINE_LABEL)
-            - cuts.width(LINE_COUNT)
-            - cuts.width(LINE_HINT)
-            - 4.0 * gap;
-        cuts.update(LINE_WHO, ui, &view.baton_who, who_max.max(0.0), px);
+        // The counter gets what the label and the hint leave.
+        let count_max = max_width - cuts.width(LINE_LABEL) - cuts.width(LINE_HINT) - 3.0 * gap;
+        cuts.update(LINE_COUNT, ui, &view.own_count, count_max.max(0.0), px);
 
         ui.text_colored(c.purple, cuts.text(LINE_LABEL));
         ui.same_line_with_spacing(0.0, gap);
-        ui.text(cuts.text(LINE_WHO));
-        if !view.baton_count.is_empty() {
-            ui.same_line_with_spacing(0.0, gap);
-            ui.text_colored(c.text_disabled, cuts.text(LINE_COUNT));
-        }
+        ui.text(cuts.text(LINE_COUNT));
         if !hint.is_empty() {
             ui.same_line_with_pos(max_width - cuts.width(LINE_HINT));
             ui.text_colored(c.text_disabled, cuts.text(LINE_HINT));
@@ -1707,7 +1730,8 @@ impl RaceTracker {
     /// `{rank}. {name}   [+/-gap]   {progress_or_time}`
     ///
     /// Accepts pre-computed `right_text` and `gap_text` (built by the caller into
-    /// reusable buffers), plus a `left_buf` for internal name formatting.
+    /// reusable buffers), plus a `left_buf` for internal name formatting. A
+    /// relay team's row draws the names of `team` instead of the row's own.
     fn render_participant_row(
         &self,
         ui: &hudhook::imgui::Ui,
@@ -1723,6 +1747,7 @@ impl RaceTracker {
         computed_gap_ms: Option<i32>,
         left_buf: &mut String,
         name_color: Option<&crate::dll::tracker::ResolvedNameColor>,
+        team: Option<TeamRow>,
     ) {
         let name = p
             .twitch_display_name
@@ -1780,7 +1805,11 @@ impl RaceTracker {
                 .as_ref()
                 .map(|f| ui.push_font(f.body_small));
             let name_max = (left_max - prefix_width).max(0.0);
-            let truncated = truncate_to_width(ui, name, name_max);
+            let name_x = ui.cursor_pos()[0];
+            let truncated = match team {
+                Some(team) => Cow::Borrowed(team.name),
+                None => truncate_to_width(ui, name, name_max),
+            };
             let name_part: &str = truncated.as_ref();
             match name_color {
                 Some(crate::dll::tracker::ResolvedNameColor::Solid(c)) => {
@@ -1813,6 +1842,10 @@ impl RaceTracker {
                 None => {
                     ui.text_colored(color, name_part);
                 }
+            }
+            if let Some(team) = team.filter(|team| !team.holder.is_empty()) {
+                ui.same_line_with_pos(name_x + team.holder_offset);
+                ui.text_colored(c.text_disabled, team.holder);
             }
         }
 
@@ -1880,6 +1913,11 @@ impl RaceTracker {
                     row.computed_gap_ms,
                     buf_left,
                     row.name_color.as_ref(),
+                    cache.holder_offset.map(|holder_offset| TeamRow {
+                        name: &row.team_text,
+                        holder: &row.holder_text,
+                        holder_offset,
+                    }),
                 );
             };
 
@@ -2058,6 +2096,59 @@ impl RaceTracker {
 
         cache.my_index = my_index;
         let layout = crate::core::compute_leaderboard_layout(participants.len(), my_index, mode);
+
+        // Relay: the holders line up in a column after the widest team name
+        // of the rows shown, and both names are cut here, not per frame.
+        cache.holder_offset = None;
+        let holders = || {
+            participants
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| layout.shows(*i))
+                .map(|(i, p)| {
+                    let name = p
+                        .twitch_display_name
+                        .as_deref()
+                        .unwrap_or(&p.twitch_username);
+                    (i, name, self.machine.leaderboard_holder(p))
+                })
+        };
+        if holders().any(|(_, _, holder)| holder.is_some()) {
+            profile_span!("leaderboard_holders");
+            // What `render_participant_row` leaves the name: the row minus
+            // the rank prefix (as wide for every rank under 100 on the mono
+            // face), the gap and the right columns.
+            let right_x = max_width - cache.max_right_width;
+            let gap_x = if cache.max_gap_width > 0.0 {
+                right_x - spacing - cache.max_gap_width
+            } else {
+                right_x
+            };
+            let area = gap_x - spacing - ui.calc_text_size(" 1. ")[0];
+            let _body = self
+                .overlay_fonts
+                .as_ref()
+                .map(|f| ui.push_font(f.body_small));
+            let (mut widest_team, mut widest_holder) = (0.0f32, 0.0f32);
+            for (_, name, holder) in holders() {
+                widest_team = widest_team.max(ui.calc_text_size(name)[0]);
+                if let Some(holder) = holder {
+                    widest_holder = widest_holder.max(ui.calc_text_size(holder)[0]);
+                }
+            }
+            let column = holder_column(area, widest_team, widest_holder, 2.0 * spacing);
+            for (i, name, holder) in holders() {
+                let row = &mut cache.rows[i];
+                row.team_text
+                    .push_str(&truncate_to_width(ui, name, column.team_max));
+                if let Some(holder) = holder {
+                    row.holder_text
+                        .push_str(&truncate_to_width(ui, holder, column.holder_max));
+                }
+            }
+            cache.holder_offset = Some(column.offset);
+        }
+
         cache.top_count = layout.top_count;
         cache.window = layout.window;
         cache.footer_more = layout.footer_more;
@@ -2253,11 +2344,10 @@ const CUT_TITLE: usize = 0;
 const CUT_LINE: usize = 1;
 const CUT_DETAIL: usize = 2;
 const CUT_ROWS: usize = 3;
-/// Slots of the BATON line.
+/// Slots of the panel's relay line.
 const LINE_LABEL: usize = 0;
-const LINE_WHO: usize = 1;
-const LINE_COUNT: usize = 2;
-const LINE_HINT: usize = 3;
+const LINE_COUNT: usize = 1;
+const LINE_HINT: usize = 2;
 
 /// A text cut to a width by `truncate_to_width`, and its measured width,
 /// kept between frames: a name from the server is cut (a linear scan and an
@@ -2402,7 +2492,8 @@ fn draw_shadowed(
 }
 
 /// Draw `text` with its middle at `center_x`, a dark copy offset by `shadow`
-/// under it. The caller pushed the face and set the window font scale.
+/// under it, and return its width. The caller pushed the face and set the
+/// window font scale.
 fn draw_centered(
     ui: &hudhook::imgui::Ui,
     text: &str,
@@ -2411,12 +2502,47 @@ fn draw_centered(
     shadow: f32,
     color: [f32; 4],
     shadow_color: [f32; 4],
-) {
-    let x = center_x - ui.calc_text_size(text)[0] * 0.5;
+) -> f32 {
+    let width = ui.calc_text_size(text)[0];
+    let x = center_x - width * 0.5;
     ui.set_cursor_screen_pos([x + shadow, y + shadow]);
     ui.text_colored(shadow_color, text);
     ui.set_cursor_screen_pos([x, y]);
     ui.text_colored(color, text);
+    width
+}
+
+/// Draw the backdrop band of a top-centre block on the background draw list,
+/// under every window: `ground` at `BAND_ALPHA` times `alpha` behind the
+/// block, faded to nothing on every side.
+fn draw_backdrop_band(ui: &hudhook::imgui::Ui, band: &BackdropBand, ground: [f32; 4], alpha: f32) {
+    let [r, g, b, _] = ground;
+    let core = [r, g, b, BAND_ALPHA * alpha];
+    let clear = [r, g, b, 0.0];
+    let [x0, x1, x2, x3] = band.x;
+    let [y0, y1, y2, y3] = band.y;
+    let draw = ui.get_background_draw_list();
+    // Colours go upper left, upper right, bottom right, bottom left.
+    draw.add_rect_filled_multicolor([x1, y1], [x2, y2], core, core, core, core);
+    draw.add_rect_filled_multicolor([x0, y1], [x1, y2], clear, core, core, clear);
+    draw.add_rect_filled_multicolor([x2, y1], [x3, y2], core, clear, clear, core);
+    draw.add_rect_filled_multicolor([x1, y0], [x2, y1], clear, clear, core, core);
+    draw.add_rect_filled_multicolor([x1, y2], [x2, y3], core, core, clear, clear);
+    // A corner is given from its outer point to its inner one: ImGui splits
+    // a rectangle along the diagonal between the two points it is given, so
+    // the four corners fade alike.
+    for (outer_x, inner_x) in [(x0, x1), (x3, x2)] {
+        for (outer_y, inner_y) in [(y0, y1), (y3, y2)] {
+            draw.add_rect_filled_multicolor(
+                [outer_x, outer_y],
+                [inner_x, inner_y],
+                clear,
+                clear,
+                core,
+                clear,
+            );
+        }
+    }
 }
 
 /// A tracked text of `CutCache` slot `i`, its middle at `center_x`, with a
@@ -2460,14 +2586,15 @@ fn draw_tracked_centered(
     shadow: f32,
     color: [f32; 4],
     shadow_color: [f32; 4],
-) {
+) -> f32 {
     let mut utf8 = [0u8; 4];
     let mut total = 0.0;
     for ch in text.chars() {
         total += ui.calc_text_size(ch.encode_utf8(&mut utf8))[0] + tracking;
     }
     // The last glyph carries no trailing space.
-    let mut x = center_x - (total - tracking) * 0.5;
+    let width = (total - tracking).max(0.0);
+    let mut x = center_x - width * 0.5;
     for ch in text.chars() {
         let glyph = ch.encode_utf8(&mut utf8);
         ui.set_cursor_screen_pos([x + shadow, y + shadow]);
@@ -2476,6 +2603,7 @@ fn draw_tracked_centered(
         ui.text_colored(color, &*glyph);
         x += ui.calc_text_size(&*glyph)[0] + tracking;
     }
+    width
 }
 
 /// Write a time value (unsigned ms) as HH:MM:SS into a buffer.

@@ -677,9 +677,9 @@ use tracing::{debug, error, info, warn};
 
 use crate::core::flag_buffer::{FlagBuffer, UnackedFlag, UnackedFlags, SAVE_RELOAD_IGT_DROP_MS};
 
-/// The inputs of a relay view besides the `RelayInfo`: role, displayed
-/// countdown second, displayed layer and total.
-type RelayViewKey = (Option<RelayRole>, Option<u32>, Option<(i32, i32)>);
+/// The inputs of a relay view besides the `RelayInfo`: role and displayed
+/// countdown second.
+type RelayViewKey = (Option<RelayRole>, Option<u32>);
 
 /// Pure race state machine. Owns every piece of plain-data race state and
 /// makes every decision; performs no IO. Fields are `pub` so the Windows
@@ -885,8 +885,8 @@ pub struct RaceMachine {
     /// displayed second of an offline holder's countdown; `None` without
     /// relay.
     relay_view: Option<RelayView>,
-    /// What `relay_view` was built from besides the `RelayInfo`: the role,
-    /// the countdown's displayed second and the displayed layer.
+    /// What `relay_view` was built from besides the `RelayInfo`: the role
+    /// and the countdown's displayed second.
     relay_view_key: Option<RelayViewKey>,
     /// The baton key's label in the hints ("F8"); `None` when the key is
     /// unbound.
@@ -1769,6 +1769,13 @@ impl RaceMachine {
         self.relay_menu.is_open() && !self.is_countdown_active(now)
     }
 
+    /// What a leaderboard row says of its team's baton (`relay_view::row_holder`);
+    /// nothing on a race that is not a relay, whose rows are runners.
+    pub fn leaderboard_holder<'a>(&self, row: &'a ParticipantInfo) -> Option<&'a str> {
+        self.relay.as_ref()?;
+        relay_view::row_holder(row.status, row.relay_holder.as_deref())
+    }
+
     /// The panel reads the team's numbers (its IGT and deaths, the zone the
     /// server names) rather than the local game's: the runner waits for the
     /// baton in a relay being played. A take received counts as holder.
@@ -1823,7 +1830,7 @@ impl RaceMachine {
         self.relay_wait_prompt().1
     }
 
-    /// The key hint at the end of the BATON line: the view's, except that
+    /// The key hint at the end of the panel's relay line: the view's, except that
     /// the take hint is shown only while the take is offered (not while the
     /// banner says what keeps the runner from being ready, or "Waiting for
     /// the server").
@@ -2176,19 +2183,15 @@ impl RaceMachine {
     }
 
     /// Rebuild the cached view when the `RelayInfo` was replaced (`force`)
-    /// or when the role, the countdown's displayed second or the displayed
-    /// layer changed since it was built: one comparison per tick otherwise.
+    /// or when the role or the countdown's displayed second changed since it
+    /// was built: one comparison per tick otherwise.
     fn refresh_relay_view(&mut self, now: Instant, force: bool) {
         let Some(relay) = self.relay.as_ref() else {
             self.relay_view = None;
             self.relay_view_key = None;
             return;
         };
-        let key = (
-            self.relay_role(),
-            self.relay_free_in_s(now),
-            self.relay_layer(),
-        );
+        let key = (self.relay_role(), self.relay_free_in_s(now));
         if !force && self.relay_view.is_some() && self.relay_view_key == Some(key) {
             return;
         }
@@ -2198,22 +2201,12 @@ impl RaceMachine {
                 relay,
                 role,
                 self.my_participant_id.as_deref().unwrap_or(""),
-                key.2,
                 key.1,
                 self.relay_key_label.as_deref(),
             )
         });
         self.relay_view = view;
         self.relay_view_key = Some(key);
-    }
-
-    /// The displayed layer and the seed's total, as the panel's fraction.
-    fn relay_layer(&self) -> Option<(i32, i32)> {
-        let total = self.race_state.seed.as_ref()?.total_layers;
-        let layer = self
-            .pre_reveal_layer
-            .or_else(|| self.my_participant().map(|p| p.current_layer))?;
-        Some(((layer + 1).min(total), total))
     }
 
     /// Whether the role turned `Waiting` since `before`: then the zone just
@@ -14856,11 +14849,9 @@ mod tests {
         ];
         for rise in rises {
             let mut m = relay_machine_on_layer_0("waiting", now);
-            assert_eq!(m.relay_layer(), Some((1, 3)));
             m.handle_message(rise, now + ms(10));
             assert_eq!(m.pre_reveal_layer, None);
             assert_eq!(m.my_participant().unwrap().current_layer, 1);
-            assert_eq!(m.relay_layer(), Some((2, 3)));
         }
     }
 
@@ -14884,7 +14875,7 @@ mod tests {
             now + ms(10),
         );
         assert_eq!(m.pre_reveal_layer, None);
-        assert_eq!(m.relay_layer(), Some((2, 3)));
+        assert_eq!(m.my_participant().unwrap().current_layer, 1);
     }
 
     #[test]
@@ -14896,15 +14887,14 @@ mod tests {
             MachineMessage::PlayerUpdate(test_participant("t1", "playing", 1)),
             now + ms(10),
         );
-        assert_eq!(m.pre_reveal_layer, Some(0));
-        assert_eq!(m.relay_layer(), Some((1, 3)), "frozen while holding");
+        assert_eq!(m.pre_reveal_layer, Some(0), "frozen while holding");
 
         m.handle_message(
             MachineMessage::RelayUpdate(relay_info("waiting")),
             now + ms(20),
         );
         assert_eq!(m.pre_reveal_layer, None);
-        assert_eq!(m.relay_layer(), Some((2, 3)));
+        assert_eq!(m.my_participant().unwrap().current_layer, 1);
     }
 
     #[test]
@@ -20720,7 +20710,7 @@ mod tests {
         go(&mut m, t0, 1_050, None);
         let view = m.relay_view().unwrap();
         assert!(view.wait.is_none());
-        assert_eq!(view.baton_who, "you");
+        assert!(!view.own_count.is_empty(), "not the empty view");
     }
 
     #[test]
@@ -20815,6 +20805,23 @@ mod tests {
         // A holder's hint is the view's.
         let h = relay_machine("holder", t0);
         assert_eq!(h.relay_baton_hint(t0), "F8 pass");
+    }
+
+    #[test]
+    fn only_a_relay_race_reads_a_holder_on_its_rows() {
+        let t0 = Instant::now();
+        let mut row = test_participant("t2", "playing", 1);
+        row.relay_holder = Some("Mogh".to_string());
+        let relay = relay_machine("waiting", t0);
+        assert_eq!(relay.leaderboard_holder(&row), Some("Mogh"));
+        row.relay_holder = None;
+        assert_eq!(
+            relay.leaderboard_holder(&row),
+            Some(relay_view::FREE_HOLDER)
+        );
+        // A runner's row on any other race: there is no baton to speak of.
+        let solo = running_machine(t0);
+        assert_eq!(solo.leaderboard_holder(&row), None);
     }
 
     #[test]

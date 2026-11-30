@@ -293,6 +293,14 @@ pub struct LeaderboardLayout {
     pub footer_more: usize,
 }
 
+impl LeaderboardLayout {
+    /// Whether the row of 0-based rank `i` is rendered: in the top block or
+    /// in the window.
+    pub fn shows(&self, i: usize) -> bool {
+        i < self.top_count || self.window.as_ref().is_some_and(|w| w.contains(&i))
+    }
+}
+
 /// Compute the display layout for a leaderboard of `n` entries.
 ///
 /// `my_index` is the local player's 0-based rank, or `None` when there is no
@@ -338,6 +346,38 @@ pub fn compute_leaderboard_layout(
                 split(CENTERED_TOP_ROWS, start..end)
             }
         }
+    }
+}
+
+/// Share of a row's name area the team names keep when they and the holders
+/// do not all fit.
+const TEAM_NAME_SHARE: f32 = 0.55;
+
+/// The two name columns of a relay leaderboard, in pixels of a row's name
+/// area: the team names, then the holders, aligned.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HolderColumn {
+    /// Widest a team name may draw; longer is cut to it.
+    pub team_max: f32,
+    /// Where the holders start, from the left of the name area.
+    pub offset: f32,
+    /// Widest a holder may draw; longer is cut to it.
+    pub holder_max: f32,
+}
+
+/// Lay the holders out in a column after the widest team name. `area` is
+/// the width a row has for both, `gap` what separates them. When they do
+/// not all fit, the team names keep `TEAM_NAME_SHARE` of the area, or
+/// whatever the widest holder leaves when that is more.
+pub fn holder_column(area: f32, widest_team: f32, widest_holder: f32, gap: f32) -> HolderColumn {
+    let area = area.max(0.0);
+    let kept = (area * TEAM_NAME_SHARE).max(area - gap - widest_holder);
+    let team_max = widest_team.min(kept).max(0.0);
+    let offset = team_max + gap;
+    HolderColumn {
+        team_max,
+        offset,
+        holder_max: (area - offset).max(0.0),
     }
 }
 
@@ -1159,5 +1199,66 @@ mod tests {
             0,
         );
         assert_eq!(buf, "DQ");
+    }
+
+    #[test]
+    fn holders_line_up_after_the_widest_team_name_when_all_fit() {
+        let c = holder_column(200.0, 80.0, 60.0, 8.0);
+        assert_eq!((c.team_max, c.offset), (80.0, 88.0));
+        assert!(c.holder_max >= 60.0);
+        // Exactly full: still no cut.
+        let c = holder_column(148.0, 80.0, 60.0, 8.0);
+        assert_eq!((c.team_max, c.offset, c.holder_max), (80.0, 88.0, 60.0));
+    }
+
+    #[test]
+    fn a_long_team_name_keeps_its_share_and_no_more() {
+        // Both too long: the team names are cut to their share.
+        let c = holder_column(200.0, 400.0, 150.0, 8.0);
+        assert_eq!(c.team_max, 200.0 * TEAM_NAME_SHARE);
+        assert_eq!(c.offset, c.team_max + 8.0);
+        assert_eq!(c.holder_max, 200.0 - c.offset);
+        // A short holder leaves the team names more than their share.
+        let c = holder_column(200.0, 400.0, 30.0, 8.0);
+        assert_eq!((c.team_max, c.holder_max), (162.0, 30.0));
+        // A team name just over what the holders leave is cut by that much.
+        let c = holder_column(200.0, 120.0, 150.0, 8.0);
+        assert_eq!(c.team_max, 200.0 * TEAM_NAME_SHARE);
+    }
+
+    #[test]
+    fn the_holder_column_never_overlaps_nor_leaves_the_area() {
+        for area in [-10.0, 0.0, 5.0, 40.0, 200.0, 1000.0] {
+            for team in [0.0, 30.0, 300.0] {
+                for holder in [0.0, 30.0, 300.0] {
+                    let c = holder_column(area, team, holder, 8.0);
+                    let at = format!("{area} {team} {holder}: {c:?}");
+                    assert!(c.team_max >= 0.0 && c.holder_max >= 0.0, "{at}");
+                    assert!(c.team_max <= team, "{at}");
+                    assert!(c.offset >= c.team_max + 8.0, "{at}");
+                    assert!(c.offset + c.holder_max <= area.max(c.offset), "{at}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_rows_shown_hold_the_local_player_and_no_row_twice() {
+        for mode in [LeaderboardMode::Top, LeaderboardMode::Centered] {
+            for n in 0..=30usize {
+                for me in std::iter::once(None).chain((0..n).map(Some)) {
+                    let layout = compute_leaderboard_layout(n, me, mode);
+                    let at = format!("{n} {me:?} {mode:?}");
+                    // The window never overlaps the top block nor leaves the field.
+                    let shown = (0..n + 5).filter(|&i| layout.shows(i)).count();
+                    let window = layout.window.as_ref().map_or(0, |w| w.len());
+                    assert_eq!(shown, layout.top_count + window, "{at}");
+                    assert!(shown <= n, "{at}");
+                    if let Some(me) = me {
+                        assert!(layout.shows(me), "{at}");
+                    }
+                }
+            }
+        }
     }
 }

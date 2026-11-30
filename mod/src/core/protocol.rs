@@ -259,6 +259,11 @@ pub struct ParticipantInfo {
     pub layer_entry_igts: Option<HashMap<i32, i32>>,
     #[serde(default)]
     pub name_template: Option<NameTemplate>,
+    /// Relay (1.19): on a team's row, the display name of the member who
+    /// holds the baton; null while it is free and on any other race, absent
+    /// from an older server.
+    #[serde(default)]
+    pub relay_holder: Option<String>,
 }
 
 /// Race info from server.
@@ -2911,5 +2916,6 @@ mod tests {
             panic!()
         };
         assert_eq!(participants[0].id, "t1");
+        assert_eq!(participants[0].relay_holder.as_deref(), Some("Kahleeya"));
     }
 }

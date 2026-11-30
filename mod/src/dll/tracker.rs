@@ -74,7 +74,7 @@ pub(crate) struct RenderBuffers {
     pub reminder_secs: String,
     /// The texts of the relay block (waiting banner or menu), cut to width.
     pub relay_block_cuts: CutCache,
-    /// The texts of the panel's BATON line, cut to width.
+    /// The texts of the panel's relay line, cut to width.
     pub relay_line_cuts: CutCache,
 }
 
@@ -167,6 +167,10 @@ pub(crate) struct LeaderboardRowCache {
     pub gap_text: Option<String>,
     pub computed_gap_ms: Option<i32>,
     pub name_color: Option<ResolvedNameColor>,
+    /// Relay: the row's team name and its holder as they draw, each cut to
+    /// its column; the holder empty for none.
+    pub team_text: String,
+    pub holder_text: String,
 }
 
 #[derive(Default)]
@@ -183,6 +187,9 @@ pub(crate) struct LeaderboardCache {
     pub local_igt_bucket: Option<u32>,
     pub max_width: f32,
     pub spacing: f32,
+    /// Relay: where the holders' column starts, from a name's left; `None`
+    /// while no row shown names a holder, and the names take the whole area.
+    pub holder_offset: Option<f32>,
 }
 
 /// Pre-rendered exit lines for the current zone, rebuilt only when the

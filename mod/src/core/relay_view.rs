@@ -10,6 +10,8 @@ use crate::core::relay_menu::{availability, MENU_AUTO_CLOSE};
 
 /// Title of the holder's menu.
 pub const MENU_TITLE: &str = "PASS THE BATON";
+/// Label of the panel's relay line, before the runner's own counter.
+pub const PANEL_LABEL: &str = "RELAY";
 /// Replaces a hold prompt or the menu's key hints while a request the
 /// server has not answered is in flight.
 pub const REQUEST_TEXT: &str = "Waiting for the server";
@@ -43,6 +45,9 @@ pub const PULSE_MIN: f32 = 0.35;
 /// Stands for a name the server left empty or did not send.
 const UNKNOWN_NAME: &str = "A teammate";
 const UNKNOWN_HOLDER: &str = "The holder";
+/// Stands for the holder on the leaderboard row of a playing team that names
+/// none.
+pub const FREE_HOLDER: &str = "free";
 
 /// Color family of a block's title; the drawing maps it to the overlay's
 /// colors (fog: purple, brass: gold, ember: danger, verdigris: success).
@@ -80,12 +85,10 @@ pub struct MenuRow {
 /// the empty view: the renderer draws no relay line, banner or menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RelayView {
-    /// Who holds the baton on the BATON line: a name, "you", "free" or
-    /// "nobody". Empty when nothing relay-specific is shown.
-    pub baton_who: String,
-    /// The runner's own counter on that line ("you 2/5 zones" while it
-    /// waits, "3/5 zones" as holder).
-    pub baton_count: String,
+    /// The runner's own counter on the panel's relay line ("you 2/5 zones").
+    /// Empty when nothing relay-specific is shown, and when the team does not
+    /// list the runner: the line is then not drawn.
+    pub own_count: String,
     /// The key hint at the end of that line ("F8 pass", "F8 take"), or empty.
     pub baton_hint: String,
     pub wait: Option<WaitBanner>,
@@ -117,6 +120,14 @@ fn counter(member: &RelayMember, cap: u32) -> String {
     format!("{}/{} zones", member.zones, cap)
 }
 
+/// The runner's own counter, the same whatever its role; empty when the
+/// team does not list the runner.
+fn own_counter(me_entry: Option<&RelayMember>, cap: u32) -> String {
+    me_entry
+        .map(|m| format!("you {}", counter(m, cap)))
+        .unwrap_or_default()
+}
+
 /// The giver's banner from the flip until it is blocked (`PassedBanner`):
 /// the recipient's name in the title, the return to the Roundtable Hold below
 /// it.
@@ -139,26 +150,29 @@ pub fn pulse_alpha(elapsed: Duration) -> f32 {
     PULSE_MIN + (1.0 - PULSE_MIN) * wave
 }
 
-/// "9 of 12" from the displayed layer and the total; `None` unless both are
-/// plausible.
-fn layer_text(layer: Option<(i32, i32)>) -> Option<String> {
-    layer
-        .filter(|&(shown, total)| shown >= 1 && total >= 1 && shown <= total)
-        .map(|(shown, total)| format!("Zone {shown} of {total}"))
+/// What a team's leaderboard row says of its baton: the holder's name while
+/// the team is ready or playing, `FREE_HOLDER` for a playing team that names
+/// none, nothing otherwise (a team not in play, a name left blank).
+pub fn row_holder(status: ParticipantStatus, holder: Option<&str>) -> Option<&str> {
+    let playing = status == ParticipantStatus::Playing;
+    match holder.map(str::trim) {
+        Some("") => None,
+        Some(name) => (playing || status == ParticipantStatus::Ready).then_some(name),
+        None => playing.then_some(FREE_HOLDER),
+    }
 }
 
 /// Build the view of a runner. `role` is the machine's `relay_role()`
 /// (`Holder` while a take received runs, whatever `info.role` reads),
-/// `me` the runner's participant id, `layer` the displayed layer and the
-/// total, `free_in` the seconds before the baton can be taken, counted
-/// down locally, `key` the label of the baton key, `None` when it is unbound. The team not live (setup
-/// included), the runner out and an unknown role give the empty view: an
-/// unknown value is never read as a decision.
+/// `me` the runner's participant id, `free_in` the seconds before the baton
+/// can be taken, counted down locally, `key` the label of the baton key,
+/// `None` when it is unbound. The team not live (setup included), the runner
+/// out and an unknown role give the empty view: an unknown value is never
+/// read as a decision.
 pub fn build(
     info: &RelayInfo,
     role: RelayRole,
     me: &str,
-    layer: Option<(i32, i32)>,
     free_in: Option<u32>,
     key: Option<&str>,
 ) -> RelayView {
@@ -172,7 +186,7 @@ pub fn build(
     }
     match role {
         RelayRole::Holder => holder_view(info, me, me_entry, key),
-        RelayRole::Waiting => waiting_view(info, me, me_entry, layer, free_in, key),
+        RelayRole::Waiting => waiting_view(info, me, me_entry, free_in, key),
         RelayRole::Unknown => RelayView::default(),
     }
 }
@@ -184,8 +198,7 @@ fn holder_view(
     key: Option<&str>,
 ) -> RelayView {
     let mut view = RelayView {
-        baton_who: "you".to_string(),
-        baton_count: me_entry.map(|m| counter(m, info.cap)).unwrap_or_default(),
+        own_count: own_counter(me_entry, info.cap),
         ..RelayView::default()
     };
     // The server still reads the runner waiting: a take is in progress or
@@ -230,7 +243,6 @@ fn waiting_view(
     info: &RelayInfo,
     me: &str,
     me_entry: Option<&RelayMember>,
-    layer: Option<(i32, i32)>,
     free_in: Option<u32>,
     key: Option<&str>,
 ) -> RelayView {
@@ -246,7 +258,6 @@ fn waiting_view(
         .map(str::trim)
         .filter(|z| !z.is_empty());
     let free = free_in == Some(0);
-    let mine = me_entry.map(|m| counter(m, info.cap));
     let capped = me_entry.is_some_and(|m| m.zones >= info.cap);
     // At the cap, in the server's order of refusals for a take (no fresh
     // save first): one flag for the free and offline banners' title and
@@ -255,19 +266,7 @@ fn waiting_view(
     // once the server has validated them).
     let quota = capped && me_entry.is_some_and(|m| m.validated);
     let mut view = RelayView {
-        baton_who: if free {
-            "free".to_string()
-        } else if holder_is_me {
-            "you".to_string()
-        } else if info.holder_id.is_none() {
-            "nobody".to_string()
-        } else {
-            holder_name.to_string()
-        },
-        baton_count: mine
-            .as_ref()
-            .map(|c| format!("you {c}"))
-            .unwrap_or_default(),
+        own_count: own_counter(me_entry, info.cap),
         ..RelayView::default()
     };
     if free {
@@ -350,12 +349,7 @@ fn waiting_view(
         } else {
             format!("{holder_name} holds the baton")
         };
-        let detail = match (layer_text(layer), mine.as_ref()) {
-            (Some(layer), Some(c)) => format!("{layer}. You: {c}."),
-            (Some(layer), None) => format!("{layer}."),
-            (None, Some(c)) => format!("You: {c}."),
-            (None, None) => String::new(),
-        };
+        // No detail: the panel reads the team's zone and the runner's count.
         WaitBanner {
             tone: BlockTone::Fog,
             title: if capped {
@@ -365,7 +359,7 @@ fn waiting_view(
             }
             .to_string(),
             line,
-            detail,
+            detail: String::new(),
             hold_bar: false,
         }
     });
@@ -410,15 +404,12 @@ mod tests {
         (w.tone, &w.title, &w.line, &w.detail, w.hold_bar)
     }
 
-    const LAYER: Option<(i32, i32)> = Some((9, 12));
-
     #[test]
     fn a_waiting_runner_reads_who_holds_the_baton_and_where() {
         let v = build(
             &info("waiting", true, None),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             None,
             Some("F8"),
         );
@@ -428,14 +419,10 @@ mod tests {
             (BlockTone::Fog, "WAITING FOR THE BATON")
         );
         assert_eq!(w.line, "Kahleeya is in Leyndell, Royal Capital");
-        assert_eq!(w.detail, "Zone 9 of 12. You: 2/5 zones.");
+        assert_eq!(w.detail, "");
         assert_eq!(
-            (
-                v.baton_who.as_str(),
-                v.baton_count.as_str(),
-                v.baton_hint.as_str()
-            ),
-            ("Kahleeya", "you 2/5 zones", "")
+            (v.own_count.as_str(), v.baton_hint.as_str()),
+            ("you 2/5 zones", "")
         );
     }
 
@@ -445,7 +432,6 @@ mod tests {
             &info("waiting", false, Some(60)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(42),
             Some("F8"),
         )
@@ -464,7 +450,6 @@ mod tests {
             &info("waiting", false, Some(60)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(0),
             Some("F8"),
         )
@@ -483,7 +468,6 @@ mod tests {
             &info("waiting", false, Some(0)),
             RelayRole::Waiting,
             "p4",
-            LAYER,
             Some(0),
             Some("F8"),
         )
@@ -506,7 +490,6 @@ mod tests {
             &info("waiting", true, None),
             RelayRole::Waiting,
             "p4",
-            LAYER,
             None,
             Some("F8"),
         );
@@ -516,22 +499,19 @@ mod tests {
                 BlockTone::Fog,
                 QUOTA_TITLE,
                 "Kahleeya is in Leyndell, Royal Capital",
-                "Zone 9 of 12. You: 5/5 zones.",
+                "",
                 false
             )
         );
         // Over the cap (a kill counted at the cap): the same title.
         let mut over = info("waiting", true, None);
         member(&mut over, "p4").zones = 6;
-        let v = build(&over, RelayRole::Waiting, "p4", LAYER, None, Some("F8"));
-        assert_eq!(
-            (wait_of(&v).1, wait_of(&v).3),
-            (QUOTA_TITLE, "Zone 9 of 12. You: 6/5 zones.")
-        );
+        let v = build(&over, RelayRole::Waiting, "p4", None, Some("F8"));
+        assert_eq!((wait_of(&v).1, wait_of(&v).3), (QUOTA_TITLE, ""));
         // One zone under the cap: the plain title.
         let mut under = info("waiting", true, None);
         member(&mut under, "p4").zones = 4;
-        let v = build(&under, RelayRole::Waiting, "p4", LAYER, None, Some("F8"));
+        let v = build(&under, RelayRole::Waiting, "p4", None, Some("F8"));
         assert_eq!(wait_of(&v).1, "WAITING FOR THE BATON");
     }
 
@@ -541,7 +521,6 @@ mod tests {
             &info("waiting", false, Some(60)),
             RelayRole::Waiting,
             "p4",
-            LAYER,
             Some(42),
             Some("F8"),
         )
@@ -561,7 +540,6 @@ mod tests {
             &info("waiting", false, Some(60)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(42),
             Some("F8"),
         )
@@ -578,24 +556,21 @@ mod tests {
         // A member out: the server recomputes the cap on fewer members.
         let mut i = info("waiting", true, None);
         let title = |i: &RelayInfo| {
-            build(i, RelayRole::Waiting, "p4", LAYER, None, Some("F8"))
+            build(i, RelayRole::Waiting, "p4", None, Some("F8"))
                 .wait
                 .unwrap()
         };
         assert_eq!(title(&i).title, QUOTA_TITLE);
         i.cap = 6;
         let w = title(&i);
-        assert_eq!(
-            (w.title.as_str(), w.detail.as_str()),
-            ("WAITING FOR THE BATON", "Zone 9 of 12. You: 5/6 zones.")
-        );
+        assert_eq!(w.title, "WAITING FOR THE BATON");
     }
 
     #[test]
     fn a_free_baton_at_the_cap_without_a_fresh_save_reads_its_own_refusal() {
         let mut i = info("waiting", false, Some(0));
         member(&mut i, "p4").validated = false;
-        let w = build(&i, RelayRole::Waiting, "p4", LAYER, Some(0), Some("F8"))
+        let w = build(&i, RelayRole::Waiting, "p4", Some(0), Some("F8"))
             .wait
             .unwrap();
         assert_eq!(
@@ -614,18 +589,13 @@ mod tests {
             &info("holder", true, None),
             RelayRole::Holder,
             "p2",
-            LAYER,
             None,
             Some("F7"),
         );
         assert!(v.wait.is_none());
         assert_eq!(
-            (
-                v.baton_who.as_str(),
-                v.baton_count.as_str(),
-                v.baton_hint.as_str()
-            ),
-            ("you", "3/5 zones", "F7 pass")
+            (v.own_count.as_str(), v.baton_hint.as_str()),
+            ("you 3/5 zones", "F7 pass")
         );
         let rows: Vec<_> = v
             .rows
@@ -652,7 +622,7 @@ mod tests {
         let mut i = info("waiting", false, Some(0));
         member(&mut i, "p2").status = ParticipantStatus::Abandoned;
         i.holder_id = None;
-        let v = build(&i, RelayRole::Waiting, "p1", LAYER, Some(0), Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
         let (tone, title, line, detail, bar) = wait_of(&v);
         assert_eq!(
             (tone, title, line),
@@ -669,7 +639,6 @@ mod tests {
                 true
             )
         );
-        assert_eq!(v.baton_who, "free");
         assert_eq!(v.baton_hint, "F8 take");
     }
 
@@ -679,15 +648,13 @@ mod tests {
             &info("waiting", true, Some(0)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(0),
             Some("F8"),
         );
         assert_eq!(wait_of(&v).2, "The handoff was not completed");
-        assert_eq!(v.baton_who, "free");
         let mut i = info("waiting", true, Some(0));
         i.holder_id = Some("p1".to_string());
-        let v = build(&i, RelayRole::Waiting, "p1", LAYER, Some(0), Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
         assert_eq!(wait_of(&v).2, "The handoff was not completed");
     }
 
@@ -705,7 +672,7 @@ mod tests {
         ] {
             setup.team_status = status;
             for role in [RelayRole::Waiting, RelayRole::Holder] {
-                let v = build(&setup, role, "p1", LAYER, Some(0), Some("F8"));
+                let v = build(&setup, role, "p1", Some(0), Some("F8"));
                 assert_eq!(v, RelayView::default(), "{status:?} {role:?}");
             }
         }
@@ -716,7 +683,7 @@ mod tests {
             let mut i = info("waiting", true, None);
             member(&mut i, "p1").status = status;
             assert_eq!(
-                build(&i, RelayRole::Waiting, "p1", LAYER, None, Some("F8")),
+                build(&i, RelayRole::Waiting, "p1", None, Some("F8")),
                 RelayView::default()
             );
         }
@@ -726,12 +693,9 @@ mod tests {
     fn a_take_in_progress_reads_as_the_holder() {
         let mut i = info("waiting", true, Some(0));
         i.holder_id = Some("p1".to_string());
-        let v = build(&i, RelayRole::Holder, "p1", LAYER, Some(0), Some("F8"));
+        let v = build(&i, RelayRole::Holder, "p1", Some(0), Some("F8"));
         assert!(v.wait.is_none());
-        assert_eq!(
-            (v.baton_who.as_str(), v.baton_count.as_str()),
-            ("you", "2/5 zones")
-        );
+        assert_eq!(v.own_count, "you 2/5 zones");
         // The menu is not possible until the take is acknowledged.
         assert_eq!(
             (v.baton_hint.as_str(), v.rows.len(), v.menu_hint.as_str()),
@@ -743,12 +707,12 @@ mod tests {
     fn an_unknown_zone_drops_the_place() {
         let mut i = info("waiting", true, None);
         i.zone_name = None;
-        let v = build(&i, RelayRole::Waiting, "p1", None, None, Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
         assert_eq!(wait_of(&v).2, "Kahleeya holds the baton");
-        assert_eq!(wait_of(&v).3, "You: 2/5 zones.");
+        assert_eq!(wait_of(&v).3, "");
         let mut i = info("waiting", true, Some(0));
         i.zone_name = Some("  ".to_string());
-        let v = build(&i, RelayRole::Waiting, "p1", None, Some(0), Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
         assert_eq!(wait_of(&v).3, "Hold F8 to take the baton.");
     }
 
@@ -756,7 +720,7 @@ mod tests {
     fn a_member_without_a_fresh_save_reads_its_reason() {
         let mut i = info("holder", true, None);
         member(&mut i, "p3").validated = false;
-        let v = build(&i, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
+        let v = build(&i, RelayRole::Holder, "p2", None, Some("F8"));
         let row = v.rows.iter().find(|r| r.participant_id == "p3").unwrap();
         assert_eq!(
             (row.right.as_str(), row.available),
@@ -765,7 +729,7 @@ mod tests {
 
         let mut i = info("waiting", true, Some(0));
         member(&mut i, "p1").validated = false;
-        let v = build(&i, RelayRole::Waiting, "p1", LAYER, Some(0), Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
         let (_, _, _, detail, bar) = wait_of(&v);
         assert_eq!(
             (detail, bar),
@@ -779,7 +743,7 @@ mod tests {
         let mut i = info("holder", true, None);
         member(&mut i, "p3").status = ParticipantStatus::Disqualified;
         member(&mut i, "p4").status = ParticipantStatus::Finished;
-        let v = build(&i, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
+        let v = build(&i, RelayRole::Holder, "p2", None, Some("F8"));
         let names: Vec<_> = v.rows.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["Roger", "Linlin_Tv"]);
     }
@@ -791,14 +755,14 @@ mod tests {
         for id in ["p1", "p3", "p4"] {
             member(&mut i, id).online = false;
         }
-        let v = build(&i, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
+        let v = build(&i, RelayRole::Holder, "p2", None, Some("F8"));
         assert!(v.rows.iter().all(|r| !r.available) && !v.rows.is_empty());
         assert_eq!(v.menu_note, "Nobody can take the baton right now");
         assert_eq!(v.menu_hint, "closes by itself after 5 s");
         // A team of one.
         let mut solo = info("holder", true, None);
         solo.members.retain(|m| m.participant_id == "p2");
-        let v = build(&solo, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
+        let v = build(&solo, RelayRole::Holder, "p2", None, Some("F8"));
         assert!(v.rows.is_empty());
         assert_eq!(v.menu_note, "No teammate can take the baton");
         assert_eq!(v.menu_hint, "closes by itself after 5 s");
@@ -807,7 +771,6 @@ mod tests {
             &info("holder", true, None),
             RelayRole::Holder,
             "p2",
-            LAYER,
             None,
             Some("F8"),
         );
@@ -820,14 +783,13 @@ mod tests {
             &info("waiting", true, Some(0)),
             RelayRole::Unknown,
             "p1",
-            LAYER,
             Some(0),
             Some("F8"),
         );
         assert_eq!(v, RelayView::default());
         let mut i = info("holder", true, None);
         member(&mut i, "p3").status = ParticipantStatus::Unknown;
-        let v = build(&i, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
+        let v = build(&i, RelayRole::Holder, "p2", None, Some("F8"));
         let row = v.rows.iter().find(|r| r.participant_id == "p3").unwrap();
         assert!(!row.available);
         assert_eq!(row.right, "status unknown");
@@ -838,40 +800,49 @@ mod tests {
         let mut i = info("holder", true, None);
         member(&mut i, "p2").zones = 6;
         i.gates_locked = true;
-        let v = build(&i, RelayRole::Holder, "p2", LAYER, None, Some("F8"));
-        assert_eq!(v.baton_count, "6/5 zones");
+        let v = build(&i, RelayRole::Holder, "p2", None, Some("F8"));
+        assert_eq!(v.own_count, "you 6/5 zones");
     }
 
     #[test]
-    fn a_missing_name_or_layer_never_shows_as_empty() {
+    fn a_missing_name_never_shows_as_empty() {
         let mut i = info("waiting", true, None);
         member(&mut i, "p2").name = String::new();
-        let v = build(
-            &i,
-            RelayRole::Waiting,
-            "p1",
-            Some((-1, 0)),
-            None,
-            Some("F8"),
-        );
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
         let (_, _, line, detail, _) = wait_of(&v);
         assert_eq!(line, "A teammate is in Leyndell, Royal Capital");
-        assert_eq!(detail, "You: 2/5 zones.");
-        assert_eq!(v.baton_who, "A teammate");
+        assert_eq!(detail, "");
         i.holder_id = Some("ghost".to_string());
         i.holder_online = false;
         i.baton_free_in_s = Some(30);
-        let v = build(&i, RelayRole::Waiting, "p1", None, Some(30), Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", Some(30), Some("F8"));
         assert_eq!(wait_of(&v).1, "THE HOLDER IS OFFLINE");
         // Holder offline with no countdown known.
         i.baton_free_in_s = None;
-        let v = build(&i, RelayRole::Waiting, "p1", None, None, Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
         assert_eq!(wait_of(&v).2, "The holder is not in the game");
         // Nobody named, baton not free.
         i.holder_id = None;
-        let v = build(&i, RelayRole::Waiting, "p1", None, None, Some("F8"));
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
         assert_eq!(wait_of(&v).2, "Nobody holds the baton");
-        assert_eq!(v.baton_who, "nobody");
+    }
+
+    #[test]
+    fn a_team_row_names_its_holder_only_while_the_team_is_in_play() {
+        use ParticipantStatus::*;
+        assert_eq!(row_holder(Playing, Some("Kahleeya")), Some("Kahleeya"));
+        // The first runner, from the countdown on.
+        assert_eq!(row_holder(Ready, Some("Kahleeya")), Some("Kahleeya"));
+        // A playing team that names nobody: its baton is free.
+        assert_eq!(row_holder(Playing, None), Some(FREE_HOLDER));
+        // Before the start nobody plays, and nothing is free to take.
+        assert_eq!(row_holder(Ready, None), None);
+        for status in [Registered, Finished, Abandoned, Disqualified, Unknown] {
+            assert_eq!(row_holder(status, Some("Kahleeya")), None, "{status:?}");
+            assert_eq!(row_holder(status, None), None, "{status:?}");
+        }
+        // A blank name says nothing, and is not a free baton either.
+        assert_eq!(row_holder(Playing, Some("  ")), None);
     }
 
     #[test]
@@ -893,19 +864,12 @@ mod tests {
                 &info(role, online, free_in),
                 r,
                 "p1",
-                LAYER,
                 free_in,
                 Some("F8"),
             ));
         }
         for v in views {
-            let mut all = vec![
-                v.baton_who,
-                v.baton_count,
-                v.baton_hint,
-                v.menu_hint,
-                v.menu_note,
-            ];
+            let mut all = vec![v.own_count, v.baton_hint, v.menu_hint, v.menu_note];
             all.extend(v.rows.into_iter().flat_map(|r| [r.name, r.right]));
             if let Some(w) = v.wait {
                 all.extend([w.title, w.line, w.detail]);
@@ -924,8 +888,7 @@ mod tests {
     fn an_unbound_key_names_no_key_and_says_what_to_do() {
         let texts = |v: &RelayView| {
             let mut all = vec![
-                v.baton_who.clone(),
-                v.baton_count.clone(),
+                v.own_count.clone(),
                 v.baton_hint.clone(),
                 v.menu_hint.clone(),
                 v.menu_note.clone(),
@@ -939,7 +902,6 @@ mod tests {
             &info("waiting", false, Some(0)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(0),
             None,
         );
@@ -947,7 +909,6 @@ mod tests {
             &info("holder", true, None),
             RelayRole::Holder,
             "p2",
-            LAYER,
             None,
             None,
         );
@@ -967,7 +928,6 @@ mod tests {
             &info("waiting", false, Some(0)),
             RelayRole::Waiting,
             "p1",
-            LAYER,
             Some(0),
             Some("G"),
         );
@@ -975,7 +935,6 @@ mod tests {
             &info("holder", true, None),
             RelayRole::Holder,
             "p2",
-            LAYER,
             None,
             Some("G"),
         );

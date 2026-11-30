@@ -10,10 +10,16 @@ use std::time::Duration;
 
 /// Banner block top, as a fraction of the display height (under the compass).
 const BLOCK_TOP: f32 = 0.13;
-/// Backdrop gradient reach from the top edge, as a fraction of the height.
-const GRADIENT_REACH: f32 = 0.48;
-/// Backdrop alpha at the top edge, over the page ground colour.
-pub const GRADIENT_ALPHA: f32 = 0.78;
+/// Backdrop band alpha where it is flat, over the page ground colour.
+pub const BAND_ALPHA: f32 = 0.5;
+/// How far the band fades out left and right of its flat part, as a fraction
+/// of the sizing width.
+const BAND_FADE: f32 = 0.12;
+/// How far the flat part reaches past the block it backs, on every side,
+/// likewise.
+const BAND_PAD: f32 = 0.004;
+/// How far the band fades out above and below its flat part, likewise.
+const BAND_FEATHER: f32 = 0.010;
 const ICON: f32 = 0.075;
 const TITLE: f32 = 0.034;
 const LINE: f32 = 0.016;
@@ -30,7 +36,6 @@ const BODY_LINE_HEIGHT: f32 = 1.25;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BannerLayout {
     pub center_x: f32,
-    pub gradient_height: f32,
     pub icon_size: f32,
     pub icon_y: f32,
     pub title_px: f32,
@@ -45,6 +50,17 @@ pub struct BannerLayout {
     pub shadow: f32,
 }
 
+impl BannerLayout {
+    /// Bottom of what the banner draws: its detail's, else its line's.
+    pub fn bottom(&self, detail: bool) -> f32 {
+        if detail {
+            self.detail_y + self.detail_px
+        } else {
+            self.line_y + self.line_px
+        }
+    }
+}
+
 pub fn banner_layout(display: [f32; 2]) -> BannerLayout {
     let [dw, dh] = display;
     let icon_size = ICON * dw;
@@ -57,7 +73,6 @@ pub fn banner_layout(display: [f32; 2]) -> BannerLayout {
     let detail_y = line_y + line_px * BODY_LINE_HEIGHT + DETAIL_GAP * dw;
     BannerLayout {
         center_x: dw * 0.5,
-        gradient_height: GRADIENT_REACH * dh,
         icon_size,
         icon_y,
         title_px,
@@ -82,7 +97,6 @@ pub fn banner_layout_for(display: [f32; 2], has_icon: bool) -> BannerLayout {
     let block = relay_block_layout(display, 0);
     BannerLayout {
         center_x: block.center_x,
-        gradient_height: block.gradient_height,
         icon_size: 0.0,
         icon_y: block.title_y,
         title_px: block.title_px,
@@ -109,8 +123,7 @@ const BAR_HEIGHT: f32 = 0.0042;
 /// heights.
 const BAR_GAP: f32 = 0.8;
 /// The sizing width never exceeds this many widths per height, so an
-/// ultrawide keeps the proportions of a 16:9 screen of its height (the
-/// stack of title, rows and detail would otherwise outgrow the gradient).
+/// ultrawide keeps the proportions of a 16:9 screen of its height.
 const SIZING_ASPECT: f32 = 16.0 / 9.0;
 
 /// Pixel sizes and vertical positions of the relay block (the waiting
@@ -120,7 +133,6 @@ const SIZING_ASPECT: f32 = 16.0 / 9.0;
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RelayBlockLayout {
     pub center_x: f32,
-    pub gradient_height: f32,
     pub title_px: f32,
     pub title_y: f32,
     pub title_tracking: f32,
@@ -145,6 +157,16 @@ impl RelayBlockLayout {
     pub fn row_top(&self, i: usize) -> f32 {
         self.line_y + i as f32 * self.row_height
     }
+
+    /// Bottom of what the waiting banner draws: its hold bar's (drawn only
+    /// under a detail), else its detail's, else its line's.
+    pub fn wait_bottom(&self, detail: bool, hold_bar: bool) -> f32 {
+        match (detail, hold_bar) {
+            (true, true) => self.bar_y + self.bar_height,
+            (true, false) => self.detail_y + self.detail_px,
+            (false, _) => self.line_y + self.line_px,
+        }
+    }
 }
 
 /// The block's layout with `rows` menu rows (0 for the waiting banner).
@@ -165,7 +187,6 @@ pub fn relay_block_layout(display: [f32; 2], rows: usize) -> RelayBlockLayout {
     let detail_y = line_y + body + DETAIL_GAP * unit;
     RelayBlockLayout {
         center_x: dw * 0.5,
-        gradient_height: GRADIENT_REACH * dh,
         title_px,
         title_y,
         title_tracking: TITLE_TRACKING_EM * title_px,
@@ -222,6 +243,36 @@ pub fn relay_block_bounds(
     ]
 }
 
+/// The backdrop band behind a top-centre block: flat behind the block, fading
+/// out on every side. Per axis, four coordinates in screen order: where the
+/// band starts to show, the flat part's two ends, where it has faded out.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropBand {
+    /// Left to right.
+    pub x: [f32; 4],
+    /// Top to bottom.
+    pub y: [f32; 4],
+}
+
+/// The band behind `block` (left, top, right, bottom, as
+/// `relay_block_bounds` gives them).
+pub fn backdrop_band(display: [f32; 2], block: [f32; 4]) -> BackdropBand {
+    let [dw, dh] = display;
+    let unit = dw.min(dh * SIZING_ASPECT);
+    let pad = BAND_PAD * unit;
+    let [left, top, right, bottom] = [
+        block[0] - pad,
+        block[1] - pad,
+        block[2] + pad,
+        block[3] + pad,
+    ];
+    let (fade, feather) = (BAND_FADE * unit, BAND_FEATHER * unit);
+    BackdropBand {
+        x: [left - fade, left, right, right + fade],
+        y: [top - feather, top, bottom, bottom + feather],
+    }
+}
+
 /// Write the time left of a reminder as whole seconds, rounded up so a row
 /// never reads `0s` while it is still on screen.
 pub fn write_seconds_left(buf: &mut String, left: Duration) {
@@ -240,7 +291,6 @@ mod tests {
             assert!(l.icon_y + l.icon_size <= l.title_y);
             assert!(l.title_y + l.title_px <= l.line_y);
             assert!(l.line_y + l.line_px <= l.detail_y);
-            assert!(l.detail_y + l.detail_px < l.gradient_height);
         }
     }
 
@@ -281,10 +331,6 @@ mod tests {
                     rows as f32 * l.row_height
                 };
                 assert!(l.line_y + body <= l.detail_y, "{display:?} {rows}");
-                assert!(
-                    l.detail_y + l.detail_px + l.bar_height < l.gradient_height,
-                    "{display:?} {rows}"
-                );
                 assert_eq!(l.title_y, banner_layout(display).icon_y);
             }
         }
@@ -328,7 +374,7 @@ mod tests {
             );
             assert!(b[0] >= 0.0 && b[2] <= display[0], "{display:?} {b:?}");
             assert!((b[2] - b[0] - l.text_max_width).abs() < 0.01);
-            assert!(b[1] >= l.title_y && b[3] < l.gradient_height);
+            assert!(b[1] >= l.title_y);
             // Narrow text still gets the menu's width.
             let b = relay_block_bounds(&l, display, 4, RelayBlockWidths::default());
             assert!((b[2] - b[0] - l.menu_width).abs() < 0.01);
@@ -359,7 +405,6 @@ mod tests {
         for display in [[1280.0, 720.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
             let wait = relay_block_layout(display, 0);
             assert!(wait.bar_y > wait.detail_y + wait.detail_px);
-            assert!(wait.bar_y + wait.bar_height < wait.gradient_height);
             let menu = relay_block_layout(display, 3);
             assert_eq!(menu.row_top(0), menu.line_y);
             assert!((menu.row_top(1) - menu.row_top(0) - menu.row_height).abs() < 0.01);
@@ -367,6 +412,112 @@ mod tests {
             let noted = relay_block_layout(display, 4);
             assert!((noted.row_top(3) - menu.row_top(3)).abs() < 0.01);
             assert!(noted.detail_y >= noted.row_top(4));
+        }
+    }
+
+    /// The blocks a band backs, at their widest and narrowest.
+    fn band_blocks(display: [f32; 2]) -> Vec<[f32; 4]> {
+        let item = banner_layout(display);
+        let wait = relay_block_layout(display, 0);
+        let menu = relay_block_layout(display, 4);
+        let cx = wait.center_x;
+        let half = wait.text_max_width * 0.5;
+        vec![
+            [cx - half, item.icon_y, cx + half, item.bottom(true)],
+            [cx - 40.0, item.icon_y, cx + 40.0, item.bottom(false)],
+            [
+                cx - half,
+                wait.title_y,
+                cx + half,
+                wait.wait_bottom(true, true),
+            ],
+            [
+                cx - 40.0,
+                wait.title_y,
+                cx + 40.0,
+                wait.wait_bottom(false, false),
+            ],
+            relay_block_bounds(&menu, display, 4, RelayBlockWidths::default()),
+        ]
+    }
+
+    #[test]
+    fn the_band_is_flat_behind_its_block_and_fades_on_every_side() {
+        for display in [
+            [1280.0, 720.0],
+            [1920.0, 1080.0],
+            [3440.0, 1440.0],
+            [800.0, 800.0],
+        ] {
+            for block in band_blocks(display) {
+                let b = backdrop_band(display, block);
+                assert!(
+                    b.x[1] <= block[0] && b.x[2] >= block[2],
+                    "{display:?} {b:?}"
+                );
+                assert!(
+                    b.y[1] <= block[1] && b.y[2] >= block[3],
+                    "{display:?} {b:?}"
+                );
+                assert!(b.x[0] < b.x[1] && b.x[2] < b.x[3], "{display:?} {b:?}");
+                assert!(b.y[0] < b.y[1] && b.y[2] < b.y[3], "{display:?} {b:?}");
+                // Centred on the block, both ways.
+                let mid = (block[0] + block[2]) * 0.5;
+                assert!(((b.x[0] + b.x[3]) * 0.5 - mid).abs() < 0.01);
+                assert!(((b.x[1] + b.x[2]) * 0.5 - mid).abs() < 0.01);
+                assert!(((b.y[1] - b.y[0]) - (b.y[3] - b.y[2])).abs() < 0.01);
+            }
+        }
+    }
+
+    #[test]
+    fn the_band_stays_around_its_block() {
+        // The top of the screen (the game's own bars) is left alone: above
+        // and below, the band reaches less than a title's height past the
+        // block.
+        for display in [[1280.0, 720.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
+            let title_px = relay_block_layout(display, 0).title_px;
+            for block in band_blocks(display) {
+                let b = backdrop_band(display, block);
+                assert!(b.y[0] > 0.0 && b.y[0] > block[1] - title_px, "{display:?}");
+                assert!(b.y[3] < block[3] + title_px, "{display:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_band_margins_follow_the_sizing_width() {
+        let around = |display: [f32; 2]| {
+            let b = backdrop_band(display, [100.0, 100.0, 200.0, 150.0]);
+            (b.x[1] - b.x[0], b.y[1] - b.y[0], 100.0 - b.y[1])
+        };
+        let hd = around([1920.0, 1080.0]);
+        let uhd = around([3840.0, 2160.0]);
+        assert!((uhd.0 - 2.0 * hd.0).abs() < 0.01);
+        assert!((uhd.1 - 2.0 * hd.1).abs() < 0.01);
+        assert!((uhd.2 - 2.0 * hd.2).abs() < 0.01);
+        // An ultrawide keeps the margins of a 16:9 screen of its height.
+        assert_eq!(around([3440.0, 1440.0]), around([2560.0, 1440.0]));
+    }
+
+    #[test]
+    fn a_block_ends_under_the_last_thing_it_draws() {
+        for display in [[1280.0, 720.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
+            let item = banner_layout(display);
+            assert!(item.bottom(false) >= item.line_y + item.line_px);
+            assert!(item.bottom(false) <= item.detail_y);
+            assert!(item.bottom(true) >= item.detail_y + item.detail_px);
+            let wait = relay_block_layout(display, 0);
+            assert!(wait.wait_bottom(false, false) >= wait.line_y + wait.line_px);
+            assert!(wait.wait_bottom(false, false) <= wait.detail_y);
+            assert!(wait.wait_bottom(true, false) >= wait.detail_y + wait.detail_px);
+            assert!(wait.wait_bottom(true, false) <= wait.bar_y);
+            assert!(wait.wait_bottom(true, true) >= wait.bar_y + wait.bar_height);
+            // No hold bar is drawn without the detail it goes under.
+            assert_eq!(
+                wait.wait_bottom(false, true),
+                wait.wait_bottom(false, false)
+            );
         }
     }
 }
