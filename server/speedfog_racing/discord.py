@@ -876,6 +876,7 @@ async def notify_disqualification(
     reason: str | None,
     by_name: str,
     cancelled: bool,
+    team_out: str | None = None,
 ) -> None:
     """Alert the admin channel that the race staff disqualified a runner (or undid it)."""
     title = "Disqualification cancelled" if cancelled else "Disqualified"
@@ -883,6 +884,8 @@ async def notify_disqualification(
         {"name": "Race", "value": _escape_discord_md(race_name), "inline": True},
         {"name": "By", "value": _escape_discord_md(by_name), "inline": True},
     ]
+    if team_out:
+        fields.append({"name": "Team out", "value": _escape_discord_md(team_out), "inline": True})
     if reason:
         fields.append({"name": "Reason", "value": _escape_discord_md(reason), "inline": False})
     embed: dict[str, object] = {
@@ -902,6 +905,7 @@ def fire_disqualification_notification(
     reason: str | None,
     by_name: str,
     cancelled: bool,
+    team_out: str | None = None,
 ) -> None:
     """Fire-and-forget wrapper around ``notify_disqualification``."""
     task = asyncio.create_task(
@@ -912,6 +916,7 @@ def fire_disqualification_notification(
             reason=reason,
             by_name=by_name,
             cancelled=cancelled,
+            team_out=team_out,
         )
     )
     task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)

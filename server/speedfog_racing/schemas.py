@@ -483,6 +483,9 @@ class DisqualifyRequest(BaseModel):
     """Why the race staff disqualify a participant."""
 
     reason: str = Field(min_length=1, max_length=500)
+    # Relay race only: "team" puts the runner's whole team out, "runner" only
+    # the runner (as an abandon would). A solo race ignores it.
+    scope: Literal["runner", "team"] = "team"
 
     @field_validator("reason")
     @classmethod

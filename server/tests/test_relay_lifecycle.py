@@ -5,7 +5,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,6 +19,7 @@ import speedfog_racing.websocket.race.mod as mod_ws
 import speedfog_racing.websocket.race.relay as relay_ws
 from speedfog_racing.database import Base
 from speedfog_racing.models import (
+    TERMINAL_PARTICIPANT_STATUSES,
     ChatChannel,
     ChatMessage,
     Participant,
@@ -398,6 +399,92 @@ def test_disqualifying_a_member_puts_the_team_out(integration_client, trio, trio
         spectator.close()
 
 
+def _disqualify(client, relay_race, team: int, index: int, **body: Any):
+    return client.post(
+        f"/api/races/{relay_race['race_id']}/participants/"
+        f"{_member(relay_race, team, index)['participant_id']}/disqualify",
+        json={"reason": "Cheating", **body},
+        headers=_auth(relay_race["organizer"]),
+    )
+
+
+def test_a_runner_disqualification_leaves_the_team_playing(integration_client, trio, trio_mods):
+    holder = _member(trio, 0, 0)["participant_id"]
+
+    response = _disqualify(integration_client, trio, 0, 0, scope="runner")
+
+    assert response.status_code == 200, response.json()
+    team = load_team(trio)
+    assert team.status not in (
+        ParticipantStatus.DISQUALIFIED,
+        ParticipantStatus.ABANDONED,
+        ParticipantStatus.FINISHED,
+    )
+    assert (team.holder_id, team.baton_free) == (None, True)
+    statuses = _statuses(load_members(trio))
+    assert statuses.pop(holder) == ParticipantStatus.DISQUALIFIED
+    assert ParticipantStatus.DISQUALIFIED not in statuses.values()
+    assert ParticipantStatus.ABANDONED not in statuses.values()
+    update = trio_mods[_member(trio, 0, 1)["participant_id"]].receive_until(
+        "relay_update", lambda m: m["relay"]["holder_id"] is None
+    )
+    assert update["relay"]["team_status"] != "disqualified"
+
+
+def test_a_runner_disqualification_of_the_last_member_in_puts_the_team_out_abandoned(
+    integration_client, trio, trio_mods
+):
+    _abandon(integration_client, trio, 0, 1)
+    _abandon(integration_client, trio, 0, 2)
+
+    response = _disqualify(integration_client, trio, 0, 0, scope="runner")
+
+    assert response.status_code == 200, response.json()
+    assert load_team(trio).status == ParticipantStatus.ABANDONED
+    statuses = _statuses(load_members(trio))
+    assert statuses.pop(_member(trio, 0, 0)["participant_id"]) == ParticipantStatus.DISQUALIFIED
+
+
+def test_a_runner_disqualification_keeps_a_finished_teams_result(
+    integration_client, trio, trio_mods
+):
+    patch_team(trio, 0, status=ParticipantStatus.FINISHED)
+    for member in trio["teams"][0]["members"]:
+        patch_member(trio, member["participant_id"], status=ParticipantStatus.FINISHED)
+
+    response = _disqualify(integration_client, trio, 0, 1, scope="runner")
+
+    assert response.status_code == 200, response.json()
+    assert load_team(trio).status == ParticipantStatus.FINISHED
+    statuses = _statuses(load_members(trio))
+    assert statuses.pop(_member(trio, 0, 1)["participant_id"]) == ParticipantStatus.DISQUALIFIED
+    assert set(statuses.values()) == {ParticipantStatus.FINISHED}
+
+
+def test_the_team_scope_is_the_default(integration_client, trio, trio_mods):
+    cheater = _member(trio, 0, 1)["participant_id"]
+
+    response = _disqualify(integration_client, trio, 0, 1)
+
+    assert response.status_code == 200, response.json()
+    assert load_team(trio).status == ParticipantStatus.DISQUALIFIED
+    statuses = _statuses(load_members(trio))
+    assert statuses.pop(cheater) == ParticipantStatus.DISQUALIFIED
+    assert set(statuses.values()) == {ParticipantStatus.ABANDONED}
+
+
+def test_the_discord_line_names_the_team_on_a_team_disqualification(
+    monkeypatch, integration_client, trio, trio_mods
+):
+    fire = MagicMock()
+    monkeypatch.setattr(races_api, "fire_disqualification_notification", fire)
+
+    assert _disqualify(integration_client, trio, 0, 1, scope="team").status_code == 200
+    assert _disqualify(integration_client, trio, 1, 1, scope="runner").status_code == 200
+
+    assert [c.kwargs["team_out"] for c in fire.call_args_list] == [trio["teams"][0]["name"], None]
+
+
 def test_a_relay_disqualification_cannot_be_cancelled(integration_client, trio, trio_mods):
     cheater = _member(trio, 0, 1)["participant_id"]
     path = f"/api/races/{trio['race_id']}/participants/{cheater}/disqualify"
@@ -489,7 +576,7 @@ def test_a_member_offline_stamp_follows_their_mod(integration_client, relay_race
     assert load_member(relay_race, member["participant_id"]).last_igt_change_at is None
 
 
-def test_banning_a_member_puts_their_team_out(integration_client, trio, trio_mods):
+def test_banning_a_member_takes_only_them_out(integration_client, trio, trio_mods):
     admin = trio["organizer"]
 
     async def promote() -> None:
@@ -510,15 +597,14 @@ def test_banning_a_member_puts_their_team_out(integration_client, trio, trio_mod
 
     assert response.status_code == 200, response.json()
     team = load_team(trio)
-    # The banned holder's baton does not wait for their mod's 60 s: the team is out.
-    assert (team.status, team.holder_id) == (ParticipantStatus.DISQUALIFIED, None)
+    # The banned holder's baton does not wait for their mod's 60 s, and the
+    # team plays on without them.
+    assert team.status not in TERMINAL_PARTICIPANT_STATUSES
+    assert (team.holder_id, team.baton_free) == (None, True)
     statuses = _statuses(load_members(trio))
     assert statuses.pop(holder["participant_id"]) == ParticipantStatus.DISQUALIFIED
-    assert set(statuses.values()) == {ParticipantStatus.ABANDONED}
-    trio_mods[_member(trio, 0, 1)["participant_id"]].receive_until(
-        "relay_update", lambda m: m["relay"]["team_status"] == "disqualified"
-    )
-    assert (ChatChannel.PUBLIC, "Team 1 is out.") in _chat(trio)
+    assert ParticipantStatus.DISQUALIFIED not in statuses.values()
+    assert ParticipantStatus.ABANDONED not in statuses.values()
 
 
 def test_a_member_going_out_keeps_how_far_the_team_was(integration_client, trio, trio_mods):
@@ -1016,7 +1102,7 @@ async def test_disqualifying_a_member_already_out_keeps_their_snapshot(session_m
     await relay_ws.take_member_out(session_maker, race_id, leaver, abandon)
     # The team plays on, then the leaver is found to have cheated.
     await _patch(session_maker, RelayTeam, team_id, igt_ms=300_000, death_count=4, current_layer=3)
-    await relay_ws.take_member_out(session_maker, race_id, leaver, cheat)
+    await relay_ws.take_member_out(session_maker, race_id, leaver, cheat, disqualify_team=True)
 
     member = await _get(session_maker, Participant, leaver)
     # How far the team was when they left: 60 s in (run_relay_race), no death, layer 0.
@@ -1046,13 +1132,17 @@ async def test_a_team_is_announced_out_once_and_only_while_the_race_runs(session
     for pid in relay["members"][1]:
         await relay_ws.take_member_out(session_maker, race_id, pid, abandon)
     # A member of a team already out is disqualified: the team was out already.
-    await relay_ws.take_member_out(session_maker, race_id, relay["members"][1][0], cheat)
+    await relay_ws.take_member_out(
+        session_maker, race_id, relay["members"][1][0], cheat, disqualify_team=True
+    )
     assert (await _get(session_maker, RelayTeam, relay["teams"][1])).status == (
         ParticipantStatus.DISQUALIFIED
     )
     # A disqualification once the race finished puts its team out, without a line.
     await _patch(session_maker, Race, race_id, status=RaceStatus.FINISHED)
-    await relay_ws.take_member_out(session_maker, race_id, relay["members"][0][0], cheat)
+    await relay_ws.take_member_out(
+        session_maker, race_id, relay["members"][0][0], cheat, disqualify_team=True
+    )
     assert (await _get(session_maker, RelayTeam, relay["teams"][0])).status == (
         ParticipantStatus.DISQUALIFIED
     )

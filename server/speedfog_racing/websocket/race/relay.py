@@ -1214,12 +1214,15 @@ async def take_member_out(
     out: Callable[[RelayTeam, Participant], bool],
     *,
     member_line: tuple[ChatChannel, str] | None = None,
+    disqualify_team: bool = False,
 ) -> RelayOut | None:
     """``member_out`` for one member: ``out`` moves them, read under the locks,
     to ABANDONED or DISQUALIFIED (False: it declines, nothing is written), then
     ``apply_member_out`` frees the baton they held and puts the team out when
-    it must. A member already out before (a disqualification after an
-    abandon) keeps the snapshot of their row taken when they went out."""
+    it must: DISQUALIFIED when ``disqualify_team``, whatever the member's own
+    status, otherwise ABANDONED once no member is left in.
+    A member already out before (a disqualification after an abandon) keeps
+    the snapshot of their row taken when they went out."""
 
     def change(team: RelayTeam) -> tuple[Participant | None, bool] | None:
         member = next((m for m in team.members if m.id == participant_id), None)
@@ -1228,9 +1231,8 @@ async def take_member_out(
         was_active = is_active_member(member)
         if not out(team, member):
             return None
-        disqualified = member.status == ParticipantStatus.DISQUALIFIED
         return member, apply_member_out(
-            team, team.members, member, disqualified=disqualified, snapshot=was_active
+            team, team.members, member, disqualified=disqualify_team, snapshot=was_active
         )
 
     return await member_out(

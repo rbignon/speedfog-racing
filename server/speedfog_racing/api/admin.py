@@ -799,6 +799,7 @@ async def _apply_ban_side_effects(db: AsyncSession, user: User, *, by: User) -> 
                     by_id=by.id,
                     reason="Account banned",
                     now=now,
+                    team=False,
                     only_in_race=True,
                 )
             else:

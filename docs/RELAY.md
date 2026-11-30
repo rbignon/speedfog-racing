@@ -570,15 +570,15 @@ carry every team's history. No progress load reads `character_state` (deferred).
 A member goes out alone: the team plays on without them, and is out only when nobody is
 left in it. There is no automatic reassignment of the baton, ever.
 
-| Way out                                               | Who              | The member                                                                                                                    | Chat line (public unless noted)                                |
-| ----------------------------------------------------- | ---------------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- |
-| `POST /races/{id}/abandon`                            | the member       | REGISTERED, READY or PLAYING to ABANDONED                                                                                     | `{name} has abandoned the race.`                               |
-| `DELETE /races/{id}/participants/{pid}`, race RUNNING | organizer, admin | the same, the row kept in its team (400 `Cannot remove: current status is '<status>'` for a member already out)               | `{name} has been removed from the race` (participants channel) |
-| `POST /races/{id}/participants/{pid}/disqualify`      | organizer, admin | DISQUALIFIED as on a solo race; the team is out                                                                               | none                                                           |
-| `POST /admin/users/{id}/ban`, race RUNNING            | admin            | the same disqualification ("Account banned"), unless already out by then; the mod is closed                                   | none                                                           |
-| Inactivity monitor, offline 30 minutes                | server           | PLAYING to ABANDONED                                                                                                          | `{name} has abandoned the race due to inactivity.`             |
-| Inactivity monitor, no-show                           | server           | REGISTERED or READY (never validated) 30 minutes into the race, whether it has a `race_duration_minutes` or not, to ABANDONED | the same                                                       |
-| Inactivity monitor, team IGT stale 30 minutes         | server           | the holder to ABANDONED                                                                                                       | the same                                                       |
+| Way out                                               | Who              | The member                                                                                                                                             | Chat line (public unless noted)                                |
+| ----------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| `POST /races/{id}/abandon`                            | the member       | REGISTERED, READY or PLAYING to ABANDONED                                                                                                              | `{name} has abandoned the race.`                               |
+| `DELETE /races/{id}/participants/{pid}`, race RUNNING | organizer, admin | the same, the row kept in its team (400 `Cannot remove: current status is '<status>'` for a member already out)                                        | `{name} has been removed from the race` (participants channel) |
+| `POST /races/{id}/participants/{pid}/disqualify`      | organizer, admin | DISQUALIFIED as on a solo race; body `{reason, scope?}`: `team` (the default) puts the team out too, `runner` takes only them out, as an abandon would | none                                                           |
+| `POST /admin/users/{id}/ban`, race RUNNING            | admin            | the same disqualification ("Account banned"), `runner` scope: only them, the team plays on; unless already out by then; the mod is closed              | none                                                           |
+| Inactivity monitor, offline 30 minutes                | server           | PLAYING to ABANDONED                                                                                                                                   | `{name} has abandoned the race due to inactivity.`             |
+| Inactivity monitor, no-show                           | server           | REGISTERED or READY (never validated) 30 minutes into the race, whether it has a `race_duration_minutes` or not, to ABANDONED                          | the same                                                       |
+| Inactivity monitor, team IGT stale 30 minutes         | server           | the holder to ABANDONED                                                                                                                                | the same                                                       |
 
 What a member going out does (`apply_member_out`, `services/relay.py`):
 
@@ -592,8 +592,13 @@ What a member going out does (`apply_member_out`, `services/relay.py`):
   limit ("Inactivity" below).
 - The cap is recomputed on the members who share it (`team_cap`, "Cap"): every
   member's `cap` and the holder's `gates_locked` can move.
-- The team is out (ABANDONED) once no member is left in. A disqualification puts it out
-  at once (DISQUALIFIED), finished or not: what a cheater obtained reached the team.
+- The team is out (ABANDONED) once no member is left in. A disqualification of scope
+  `team` puts it out at once (DISQUALIFIED), finished or not: what a cheater obtained
+  reached the team (`take_member_out(disqualify_team=True)`, and the Discord line gains a
+  "Team out" field with the team name). A disqualification of scope `runner` takes the
+  same path as an abandon: the runner's row is DISQUALIFIED, a baton they held is free,
+  the team plays on, goes out ABANDONED with its last member, and a finished team keeps
+  its result.
 - A team out gets `copy_team_result`: its members still in take its status, IGT, finish
   time, deaths and layer (a disqualified team leaves them ABANDONED; a member already out
   keeps their own snapshot). So does a team that finishes, except for a member who never

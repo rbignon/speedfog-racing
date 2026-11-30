@@ -1305,11 +1305,16 @@ async def disqualify_relay_member(
     by_id: UUID,
     reason: str,
     now: datetime,
+    team: bool,
     only_in_race: bool = False,
 ) -> bool:
-    """Disqualify a relay member through ``take_member_out``: the whole team is
-    out, since what a cheater obtained reached it (a baton they held is free,
-    their teammates still in end abandoned). The request session then reads
+    """Disqualify a relay member through ``take_member_out``, in one of two
+    kinds. ``team``: the whole team is out DISQUALIFIED, since what a cheater
+    obtained reached it (a baton they held is free, their teammates still in
+    end abandoned). Otherwise only the runner: the same path as an abandon
+    (a baton they held is free, the team plays on, and goes out ABANDONED
+    only with its last member in; a finished team keeps its result). The
+    request session then reads
     the race again, the participant included, for ``after_disqualification_change``.
 
     400 ``Already disqualified`` for a member disqualified already;
@@ -1317,7 +1322,7 @@ async def disqualify_relay_member(
     time the locks are held. Returns whether the member was disqualified.
     """
 
-    def disqualify_member(team: RelayTeam, member: Participant) -> bool:
+    def disqualify_member(relay_team: RelayTeam, member: Participant) -> bool:
         if only_in_race and member.status in TERMINAL_PARTICIPANT_STATUSES:
             return False
         try:
@@ -1328,7 +1333,9 @@ async def disqualify_relay_member(
             ) from None
         return True
 
-    out = await take_member_out(_sessions_like(db), race_id, participant_id, disqualify_member)
+    out = await take_member_out(
+        _sessions_like(db), race_id, participant_id, disqualify_member, disqualify_team=team
+    )
     # The team and its members moved in that operation's session.
     await _get_race_or_404(db, race_id, load_participants=True, load_casters=True, fresh=True)
     return out is not None
@@ -1370,10 +1377,22 @@ async def disqualify_participant(
         )
     participant = await _load_participant_in_race(db, race_id, participant_id)
     now = datetime.now(UTC)
+    team_out: str | None = None
     if race.is_relay and participant.relay_team_id is not None:
+        whole_team = request.scope == "team"
         await disqualify_relay_member(
-            db, race_id, participant_id, by_id=user.id, reason=request.reason, now=now
+            db,
+            race_id,
+            participant_id,
+            by_id=user.id,
+            reason=request.reason,
+            now=now,
+            team=whole_team,
         )
+        if whole_team:
+            team_out = await db.scalar(
+                select(RelayTeam.name).where(RelayTeam.id == participant.relay_team_id)
+            )
     else:
         try:
             disqualify(participant, by_id=user.id, reason=request.reason, now=now)
@@ -1382,7 +1401,9 @@ async def disqualify_participant(
                 status_code=status.HTTP_400_BAD_REQUEST, detail="Already disqualified"
             ) from None
         await db.commit()
-    await after_disqualification_change(db, race_id, participant, by=user, cancelled=False)
+    await after_disqualification_change(
+        db, race_id, participant, by=user, cancelled=False, team_out=team_out
+    )
     race = await _get_race_or_404(
         db, race_id, load_participants=True, load_casters=True, load_invites=True
     )
@@ -1440,9 +1461,17 @@ async def cancel_participant_disqualification(
 
 
 async def after_disqualification_change(
-    db: AsyncSession, race_id: UUID, participant: Participant, *, by: User, cancelled: bool
+    db: AsyncSession,
+    race_id: UUID,
+    participant: Participant,
+    *,
+    by: User,
+    cancelled: bool,
+    team_out: str | None = None,
 ) -> None:
-    """Post-commit effects of a disqualification or its cancellation."""
+    """Post-commit effects of a disqualification or its cancellation.
+    ``team_out``: the name of the relay team a disqualification put out, for
+    the notification."""
     from speedfog_racing.rewards.service import RewardsService  # noqa: PLC0415
     from speedfog_racing.services.daily_streak_service import (
         backfill_user,
@@ -1490,6 +1519,7 @@ async def after_disqualification_change(
         reason=None if cancelled else participant.disqualification_reason,
         by_name=by.twitch_display_name or by.twitch_username,
         cancelled=cancelled,
+        team_out=team_out,
     )
     if race.status == RaceStatus.RUNNING and not cancelled:
         if await check_race_auto_finish(db, race):

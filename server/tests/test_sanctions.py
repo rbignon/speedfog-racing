@@ -301,7 +301,9 @@ async def test_admin_discord_hears_of_disqualification_and_cancel(
     race_id, ids = await _race(sx_session, sx_users)
     async with sx_client as client:
         url = _dq_url(race_id, ids["cheater"])
-        await client.post(url, json={"reason": REASON}, headers=_auth(sx_users["admin"]))
+        await client.post(
+            url, json={"reason": REASON, "scope": "runner"}, headers=_auth(sx_users["admin"])
+        )
         await client.delete(url, headers=_auth(sx_users["admin"]))
     assert [c.kwargs["cancelled"] for c in fire.call_args_list] == [False, True]
     assert fire.call_args_list[0].kwargs["reason"] == REASON
