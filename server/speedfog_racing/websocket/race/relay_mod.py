@@ -16,7 +16,8 @@ fresh-save gate and keeps its own death counter. The six relay messages
 
 import logging
 import uuid
-from collections.abc import Awaitable
+from collections.abc import AsyncIterator, Awaitable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, TypeVar
 
@@ -107,6 +108,9 @@ class RelayModHandler(RaceModHandler):
         # in flight: stored on their row by the commit that applies it to the
         # team (``_record_debug_flags``), so a rejected report stores nothing.
         self._holder_deaths: int | None = None
+        # What a progress handler answers while its session is open, sent once
+        # it is closed (``_progress_session``); None outside one.
+        self._held_answers: list[str] | None = None
         self._message_handlers["relay_ready"] = self._handle_relay_ready
         self._message_handlers["relay_handoff_request"] = self._handle_relay_handoff_request
         self._message_handlers["relay_take_request"] = self._handle_relay_take_request
@@ -515,6 +519,30 @@ class RelayModHandler(RaceModHandler):
     # ------------------------------------------------------------------
     # Entity loading
     # ------------------------------------------------------------------
+    @asynccontextmanager
+    async def _progress_session(self) -> AsyncIterator[AsyncSession]:
+        """A progress handler's entity load locks the team's row
+        (``_team_select``) until its session ends. What the handler answers
+        its runner meanwhile is held and leaves once the session is closed, in
+        order: a socket that stalls a send (``SEND_TIMEOUT``) would otherwise
+        hold the row with it, and behind the row a teammate's baton operation,
+        which waits for it with the race's ``relay_lock`` held."""
+        held: list[str] = []
+        self._held_answers = held
+        try:
+            async with self.session_maker() as db:
+                yield db
+        finally:
+            self._held_answers = None
+            for payload in held:
+                await super()._answer(payload)
+
+    async def _answer(self, payload: str) -> None:
+        if self._held_answers is not None:
+            self._held_answers.append(payload)
+            return
+        await super()._answer(payload)
+
     def _team_select(self) -> Select[tuple[RelayTeam]]:
         """The runner's team with its members and their users, found through
         the runner's row at each message (placement may change in setup while

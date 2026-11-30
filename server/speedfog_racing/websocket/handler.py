@@ -11,6 +11,7 @@ import time
 from abc import ABC, abstractmethod
 from collections import deque
 from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, Generic, Protocol, TypeVar
@@ -705,45 +706,36 @@ class BaseModHandler(BaseHandler, Generic[T]):
         except Exception:
             pass
 
+    def _progress_session(self) -> AbstractAsyncContextManager[AsyncSession]:
+        """The session of a progress handler (status_update, event_flag,
+        zone_query). A hook: a handler whose entity load locks a row decides
+        here what the row's hold may span."""
+        return self.session_maker()
+
+    async def _answer(self, payload: str) -> None:
+        """What a progress handler answers its mod from inside its session (a
+        condition, an acknowledgement), bounded by ``SEND_TIMEOUT``. A failed
+        send is the connection's own end to find."""
+        try:
+            await asyncio.wait_for(self.websocket.send_text(payload), timeout=SEND_TIMEOUT)
+        except Exception:
+            pass
+
     async def _send_condition(self, code: ErrorCode) -> None:
         """Send a coded condition error with its canonical message."""
         await self._send_error(CONDITION_MESSAGES[code], code=code)
 
     async def _send_error(self, message: str, code: str | None = None) -> None:
         """Send a generic error message to the mod."""
-        try:
-            await asyncio.wait_for(
-                self.websocket.send_text(
-                    ErrorMessage(message=message, code=code).model_dump_json()
-                ),
-                timeout=SEND_TIMEOUT,
-            )
-        except Exception:
-            pass
+        await self._answer(ErrorMessage(message=message, code=code).model_dump_json())
 
     async def _send_event_flag_ack(self, message_id: int) -> None:
         """Acknowledge persistence of an event_flag message."""
-        try:
-            await asyncio.wait_for(
-                self.websocket.send_text(
-                    EventFlagAckMessage(message_id=message_id).model_dump_json()
-                ),
-                timeout=SEND_TIMEOUT,
-            )
-        except Exception:
-            pass
+        await self._answer(EventFlagAckMessage(message_id=message_id).model_dump_json())
 
     async def _send_zone_query_ack(self, message_id: int) -> None:
         """Acknowledge a zone_query that could not produce a zone_update."""
-        try:
-            await asyncio.wait_for(
-                self.websocket.send_text(
-                    ZoneQueryAckMessage(message_id=message_id).model_dump_json()
-                ),
-                timeout=SEND_TIMEOUT,
-            )
-        except Exception:
-            pass
+        await self._answer(ZoneQueryAckMessage(message_id=message_id).model_dump_json())
 
     async def _send_zone_update(
         self,
@@ -792,7 +784,7 @@ class BaseModHandler(BaseHandler, Generic[T]):
         history_changed = False
         became_active = False
 
-        async with self.session_maker() as db:
+        async with self._progress_session() as db:
             entity = await self._load_entity_for_status_update(db)
             if entity is None:
                 return
@@ -937,7 +929,7 @@ class BaseModHandler(BaseHandler, Generic[T]):
         is_boss_flag = False
         used_goods: str | None = None
 
-        async with self.session_maker() as db:
+        async with self._progress_session() as db:
             entity = await self._load_entity_for_event_flag(db, flag_id)
             if entity is None:
                 return
@@ -1178,7 +1170,7 @@ class BaseModHandler(BaseHandler, Generic[T]):
         node_id: str | None = None
         graph_json: dict[str, Any] | None = None
 
-        async with self.session_maker() as db:
+        async with self._progress_session() as db:
             entity = await self._load_entity(db)
             if entity is None:
                 if message_id is not None:

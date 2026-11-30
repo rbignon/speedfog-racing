@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
@@ -15,6 +16,7 @@ import speedfog_racing.websocket.race.relay as relay_ws
 import speedfog_racing.websocket.race.relay_mod as relay_mod_ws
 from speedfog_racing.models import ParticipantStatus, RaceStatus
 from speedfog_racing.services.relay import relay_cap, team_defeat_flags
+from speedfog_racing.websocket.handler import MAX_FRESH_IGT_MS, BaseModHandler
 from speedfog_racing.websocket.race.manager import (
     ConnectionManager,
     ModConnection,
@@ -22,8 +24,9 @@ from speedfog_racing.websocket.race.manager import (
     SpectatorConnection,
     manager,
 )
+from speedfog_racing.websocket.race.mod import RaceModHandler
 from speedfog_racing.websocket.race.relay_mod import RelayModHandler
-from speedfog_racing.websocket.schemas import CharacterState
+from speedfog_racing.websocket.schemas import CharacterState, ErrorCode
 
 from . import test_integration as _integration
 from .relay_fixtures import (
@@ -416,6 +419,70 @@ def test_two_requests_are_serialized(trio_race, trio_mods):
     )
     assert load_team(trio_race).holder_id == UUID(taker.participant_id)
     _taken(taker, answers[taker.participant_id])
+
+
+# --- What the page is told of a baton that moves ---
+
+
+def _board_holders_until_marker(
+    spectator: RelayModClient, marker: RelayModClient, team_id: str, igt_ms: int
+) -> list[str | None]:
+    """The holder each ``leaderboard_update`` named for the team, up to a
+    ``player_update`` the other team's holder causes. That runner first asks
+    for a relay operation of its own, which waits for the room's
+    ``relay_lock``: a baton operation broadcasts under that lock, so whatever
+    it had to tell the page has left before the marker is sent."""
+    _set_ready(marker)
+    marker.send_status_update(igt_ms=igt_ms, death_count=0)
+    spectator.receive_until("player_update", lambda m: m["player"]["igt_ms"] == igt_ms)
+    return [
+        row["relay_holder_id"]
+        for message in spectator.skipped
+        if message["type"] == "leaderboard_update"
+        for row in message["participants"]
+        if row["id"] == team_id
+    ]
+
+
+def test_a_flip_reaches_the_page_before_the_take_is_acknowledged(
+    integration_client, relay_race, mods
+):
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    other = mods[_pid(relay_race, 1, 0)]
+    _make_receiver(target)
+    spectator = connect_spectator(integration_client, relay_race["race_id"])
+    try:
+        spectator.receive_until("leaderboard_update")  # the one a connection gets
+        take = _hand_off(giver, target)  # not acknowledged yet
+        assert giver.receive_until("relay_update")["relay"]["role"] == "waiting"
+
+        holders = _board_holders_until_marker(spectator, other, relay_race["teams"][0]["id"], 7_000)
+
+        assert holders == [target.participant_id]
+        _taken(target, take)
+    finally:
+        spectator.close()
+
+
+def test_a_baton_freed_by_an_unanswered_take_reaches_the_page(
+    monkeypatch, integration_client, relay_race, mods
+):
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    other = mods[_pid(relay_race, 1, 0)]
+    _make_receiver(target)
+    spectator = connect_spectator(integration_client, relay_race["race_id"])
+    try:
+        spectator.receive_until("leaderboard_update")  # the one a connection gets
+        _hand_off(giver, target)  # the target never answers
+        giver.receive_until("relay_update", lambda m: m["relay"]["baton_free_in_s"] == 0)
+
+        holders = _board_holders_until_marker(spectator, other, relay_race["teams"][0]["id"], 7_000)
+
+        # The flip named the receiver, then nobody: a free baton has no holder to show.
+        assert holders == [target.participant_id, None]
+    finally:
+        spectator.close()
 
 
 # --- The two timeouts ---
@@ -1025,6 +1092,121 @@ def test_a_waiting_runner_flag_or_query_takes_no_team_lock(monkeypatch, relay_ra
     # Acknowledged on the lock-free read; only the holder's flag locks the team.
     assert UUID(waiting.participant_id) not in locked
     assert UUID(holder.participant_id) in locked
+
+
+class _TrackedSession:
+    """Stands for a handler's database session: ``open`` while entered."""
+
+    def __init__(self) -> None:
+        self.open = False
+
+    async def __aenter__(self) -> "_TrackedSession":
+        self.open = True
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self.open = False
+
+
+def _handler_on_a_tracked_session(cls: type[RaceModHandler]) -> tuple[Any, list[tuple[str, bool]]]:
+    """A handler of ``cls`` whose socket records each message's type and
+    whether the handler's session was open when it was sent."""
+    session = _TrackedSession()
+    sent: list[tuple[str, bool]] = []
+
+    async def send_text(payload: str) -> None:
+        sent.append((json.loads(payload)["type"], session.open))
+
+    socket = AsyncMock()
+    socket.send_text.side_effect = send_text
+    return cls(socket, uuid4(), lambda: session), sent  # type: ignore[arg-type]
+
+
+async def test_a_relay_progress_handler_answers_once_its_session_is_closed():
+    """The session of a holder's progress handler holds the team's row lock: a
+    socket that stalls on an acknowledgement must not hold the row with it, so
+    what the handler answers leaves once the session is closed, in order."""
+    handler, sent = _handler_on_a_tracked_session(RelayModHandler)
+
+    async with handler._progress_session():
+        await handler._send_event_flag_ack(7)
+        await handler._send_zone_query_ack(8)
+        await handler._send_condition(ErrorCode.WRONG_SAVE)
+        assert sent == []
+
+    assert sent == [("event_flag_ack", False), ("zone_query_ack", False), ("error", False)]
+    # Outside a progress session nothing is held.
+    await handler._send_event_flag_ack(9)
+    assert sent[-1] == ("event_flag_ack", False) and len(sent) == 4
+
+
+async def test_a_relay_progress_handler_that_fails_still_answers():
+    handler, sent = _handler_on_a_tracked_session(RelayModHandler)
+
+    with pytest.raises(RuntimeError):
+        async with handler._progress_session():
+            await handler._send_event_flag_ack(7)
+            raise RuntimeError("the commit failed")
+
+    assert sent == [("event_flag_ack", False)]
+
+
+# Each progress message with the answer the shared handler gives it from
+# inside its session, on the stubs of ``_progress_handler``.
+_ANSWERED_IN_SESSION = [
+    (
+        "_handle_zone_query",
+        {"type": "zone_query", "message_id": 5, "grace_entity_id": 1},
+        "zone_query_ack",
+    ),
+    (
+        "_handle_event_flag",
+        {"type": "event_flag", "flag_id": 1, "message_id": 6, "igt_ms": 10},
+        "event_flag_ack",
+    ),
+    (
+        "_handle_status_update",
+        {"type": "status_update", "igt_ms": MAX_FRESH_IGT_MS + 1},
+        "error",
+    ),
+]
+
+
+def _progress_handler(cls: type[RaceModHandler]) -> tuple[Any, list[tuple[str, bool]]]:
+    """A handler on a tracked session whose loads need no database: no entity
+    for a zone_query, and for the two others a run that has not begun, which
+    the shared handler answers before it writes anything."""
+    handler, sent = _handler_on_a_tracked_session(cls)
+    entity = SimpleNamespace(zone_history=None, igt_ms=0)
+    handler._load_entity = AsyncMock(return_value=None)
+    handler._load_entity_for_event_flag = AsyncMock(return_value=entity)
+    handler._validate_for_event_flag = AsyncMock(return_value=True)
+    handler._load_entity_for_status_update = AsyncMock(return_value=entity)
+    handler._validate_for_status_update = AsyncMock(return_value=True)
+    return handler, sent
+
+
+@pytest.mark.parametrize("method,message,answer", _ANSWERED_IN_SESSION)
+async def test_the_shared_handlers_answer_a_relay_holder_once_their_session_is_closed(
+    method, message, answer
+):
+    """The shared handler as the holder's message reaches it: its session is
+    the one that locks the team's row."""
+    handler, sent = _progress_handler(RelayModHandler)
+
+    await getattr(BaseModHandler, method)(handler, message)
+
+    assert sent == [(answer, False)]
+
+
+@pytest.mark.parametrize("method,message,answer", _ANSWERED_IN_SESSION)
+async def test_the_shared_handlers_answer_a_solo_runner_as_they_go(method, message, answer):
+    """No row is locked on a solo race: nothing about its answers changed."""
+    handler, sent = _progress_handler(RaceModHandler)
+
+    await getattr(BaseModHandler, method)(handler, message)
+
+    assert sent == [(answer, True)]
 
 
 async def test_a_member_whose_socket_is_removed_loses_its_readiness():

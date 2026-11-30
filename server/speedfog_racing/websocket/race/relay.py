@@ -627,11 +627,14 @@ async def _after_flip(
     flip: _Flip,
     graph: dict[str, Any],
 ) -> None:
-    """Send the take to the receiver (when one is awaited) and tell the team."""
+    """Send the take to the receiver (when one is awaited), tell the team, and
+    broadcast the leaderboard: the team's row names its holder, which no other
+    message tells the page or the other teams' mods."""
     if flip.pending is not None:
         await room.send_to_mod(flip.target_id, flip.take.model_dump_json())
     # The giver's mod locks and goes to the Roundtable Hold on the role this tells it.
     await send_relay_updates(session_maker, flip.race_id, flip.team_id, graph_json=graph)
+    await _broadcast_leaderboard(session_maker, flip.race_id, graph)
 
 
 async def _take_timeout(
@@ -643,7 +646,8 @@ async def _take_timeout(
     """A take nobody acknowledged in time frees the baton: any teammate under
     their cap, the giver and the nominal holder included, may take it. Only
     while it is still this team's awaited take, its receiver still holds the
-    baton and the baton can still move (a reset or a finish stops it)."""
+    baton and the baton can still move (a reset or a finish stops it). The
+    leaderboard is broadcast: the team's row stops naming a holder."""
     await asyncio.sleep(RELAY_TAKE_TIMEOUT_S)
     try:
         async with room.relay_lock:
@@ -665,6 +669,7 @@ async def _take_timeout(
                 pending.handoff_id,
             )
             await send_relay_updates(session_maker, race_id, pending.team_id, graph_json=graph)
+            await _broadcast_leaderboard(session_maker, race_id, graph)
     except Exception:
         logger.exception("Relay take timeout failed: team=%s", pending.team_id)
 
@@ -1040,8 +1045,12 @@ async def member_connection_changed(
     way (``online``, ``holder_online``). After that update, a member still in
     the race who connects, in a team still in it, gets the loot of every boss
     the team killed (``send_team_loot``). The disconnect of a socket a newer
-    one replaced changes nothing. The team row is locked before the member's
-    row is written, as in every relay write to both.
+    one replaced changes nothing, and one that finds the member stamped
+    offline already keeps that stamp: a socket evicted on a failed send closes
+    in the background, so its handler can exit after the member came back on
+    another socket and left again, and the wait counts from that departure.
+    The team row is locked before the member's row is written, as in every
+    relay write to both.
     """
     async with room.relay_lock:
         if connected != (participant_id in room.mods):
@@ -1051,15 +1060,15 @@ async def member_connection_changed(
             if loaded is None:
                 return
             team, graph = loaded
-            offline_since = None if connected else datetime.now(UTC)
+            now = datetime.now(UTC)
             member = next((m for m in team.members if m.id == participant_id), None)
             if member is not None and member.status not in TERMINAL_PARTICIPANT_STATUSES:
-                member.last_igt_change_at = offline_since
+                member.last_igt_change_at = None if connected else member.last_igt_change_at or now
             if (
                 team.holder_id == participant_id
                 and team.status not in TERMINAL_PARTICIPANT_STATUSES
             ):
-                team.holder_offline_since = offline_since
+                team.holder_offline_since = None if connected else team.holder_offline_since or now
             await db.commit()
             race_id, team_id = team.race_id, team.id
         pending = room.relay_pending.get(team_id)

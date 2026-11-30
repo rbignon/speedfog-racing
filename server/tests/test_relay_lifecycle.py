@@ -36,7 +36,7 @@ from speedfog_racing.services.relay import (
     race_teams_for_update,
 )
 from speedfog_racing.services.sanctions_service import disqualify
-from speedfog_racing.websocket.race.manager import manager
+from speedfog_racing.websocket.race.manager import RaceRoom, manager
 from speedfog_racing.websocket.race.relay_mod import RelayModHandler
 
 from . import test_integration as _integration
@@ -1056,6 +1056,39 @@ async def test_restart_makes_an_absent_holder_takeable(session_maker):
     # Every member's 30 minutes offline start at the restart too.
     for pid in relay["members"][1]:
         assert (await _get(session_maker, Participant, pid)).last_igt_change_at is not None
+
+
+async def test_a_late_socket_exit_keeps_the_departure_already_stamped(session_maker):
+    """A socket evicted on a failed send closes in the background: its handler
+    can exit after the member came back on another socket and left again. That
+    exit is no second departure, so the holder's 60 s and the member's 30
+    minutes keep counting from the one already stamped."""
+    relay = await _relay(session_maker)
+    team_id, holder = relay["teams"][0], relay["members"][0][0]
+    since = _ago(1)
+    await _patch(session_maker, RelayTeam, team_id, holder_offline_since=since)
+    await _patch(session_maker, Participant, holder, last_igt_change_at=since)
+    room = RaceRoom(race_id=relay["race_id"])  # none of the member's sockets is left in it
+
+    await relay_ws.member_connection_changed(session_maker, room, holder, connected=False)
+
+    team = await _get(session_maker, RelayTeam, team_id)
+    member = await _get(session_maker, Participant, holder)
+    assert _aware(team.holder_offline_since) == since
+    assert _aware(member.last_igt_change_at) == since
+
+
+async def test_a_departure_stamps_a_member_who_was_online(session_maker):
+    relay = await _relay(session_maker)  # no stamp anywhere: everyone online
+    team_id, holder = relay["teams"][0], relay["members"][0][0]
+    room = RaceRoom(race_id=relay["race_id"])
+
+    await relay_ws.member_connection_changed(session_maker, room, holder, connected=False)
+
+    team = await _get(session_maker, RelayTeam, team_id)
+    member = await _get(session_maker, Participant, holder)
+    assert _aware(team.holder_offline_since) > _ago(1)
+    assert _aware(member.last_igt_change_at) > _ago(1)
 
 
 async def test_restart_keeps_the_stamps_already_there(session_maker):
