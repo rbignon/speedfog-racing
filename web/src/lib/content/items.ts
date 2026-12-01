@@ -836,4 +836,15 @@ export const CONTENT_ITEMS: ContentItem[] = [
         "https://static-cdn.jtvnw.net/twitch-video-assets/twitch-vap-video-assets-prod-us-west-2/fe4cb841-ebec-42c1-99bf-ef94fb1f0b5c/landscape/thumb/thumb-0000000000-480x272.jpg",
     },
   },
+  {
+    id: "highroad-cave-skip",
+    kind: "skip",
+    zoneIds: ["limgrave_highroadcave"],
+    difficulty: 2,
+    title: "Highroad Cave Skip",
+    short: "",
+    video: {
+      youtubeId: "kbiah2UIQn8",
+    },
+  },
 ];
