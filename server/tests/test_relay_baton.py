@@ -11,10 +11,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import speedfog_racing.websocket.race.relay as relay_ws
 import speedfog_racing.websocket.race.relay_mod as relay_mod_ws
-from speedfog_racing.models import ParticipantStatus, RaceStatus
+from speedfog_racing.models import ParticipantStatus, RaceStatus, RelayTeam
 from speedfog_racing.services.relay import relay_cap, team_defeat_flags
 from speedfog_racing.websocket.handler import MAX_FRESH_IGT_MS, BaseModHandler
 from speedfog_racing.websocket.race.manager import (
@@ -972,6 +974,137 @@ def test_a_failure_after_the_flip_still_frees_the_baton(monkeypatch, relay_race,
     _set_ready(holder)
     holder.send({"type": "relay_take_request"})
     _taken(holder, holder.receive_until("relay_take"))
+
+
+def _lost_connection() -> OperationalError:
+    return OperationalError("statement", {}, Exception("connection lost"))
+
+
+def _fail_the_next_team_commit(monkeypatch) -> list[bool]:
+    """The next commit that writes a team row fails as a lost database
+    connection would, once. The returned list empties when it happened."""
+    armed = [True]
+    real_commit = AsyncSession.commit
+
+    async def commit(self: AsyncSession) -> None:
+        if armed and any(isinstance(row, RelayTeam) for row in self.dirty):
+            armed.clear()
+            raise _lost_connection()
+        await real_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit)
+    return armed
+
+
+def test_a_take_timer_that_fails_tries_again(monkeypatch, relay_race, mods):
+    """A database error when the timer fires must not leave the take awaited:
+    its receiver would stay unheard, and the baton theirs, until the 30
+    minute rule."""
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.05)
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_RETRY_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(target)
+    failed: list[UUID] = []
+    real = relay_ws._locked_team
+
+    async def flaky(db: Any, graph_json: Any, **found_by: Any) -> Any:
+        # Only the timer finds its team by id.
+        if found_by.get("team_id") is not None and not failed:
+            failed.append(found_by["team_id"])
+            raise _lost_connection()
+        return await real(db, graph_json, **found_by)
+
+    monkeypatch.setattr(relay_ws, "_locked_team", flaky)
+
+    _hand_off(giver, target)  # the target never answers
+    _wait_for_timers()
+
+    assert failed
+    assert load_team(relay_race).baton_free is True
+    giver.receive_until("relay_update", lambda m: m["relay"]["baton_free_in_s"] == 0)
+
+
+def test_a_take_timer_whose_tell_failed_tells_again(monkeypatch, relay_race, mods):
+    """The baton was freed but the team never heard it (the same lost
+    connection, one statement later): the next try finds the baton free under
+    its receiver and says so, or the mods and the page would keep naming a
+    holder nobody is."""
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.3)
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_RETRY_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(target)
+    armed: list[bool] = []
+    real = relay_ws.send_relay_updates
+
+    async def flaky(*args: Any, **kwargs: Any) -> None:
+        if armed:
+            armed.clear()
+            raise _lost_connection()
+        await real(*args, **kwargs)
+
+    monkeypatch.setattr(relay_ws, "send_relay_updates", flaky)
+    _hand_off(giver, target)  # the target never answers
+    giver.receive_until("relay_update", lambda m: m["relay"]["role"] == "waiting")
+    armed.append(True)  # the flip is told: the timer's own tell is the next
+
+    _wait_for_timers()
+
+    assert not armed and load_team(relay_race).baton_free is True
+    barrier(giver)
+    assert [
+        m
+        for m in giver.skipped
+        if m["type"] == "relay_update" and m["relay"]["baton_free_in_s"] == 0
+    ]
+
+
+def test_a_late_relay_taken_whose_write_failed_is_heard_again(monkeypatch, relay_race, mods):
+    """The awaited take is forgotten once its acknowledgement is written, not
+    before: after a failed write the receiver's next ``relay_taken`` (its mod
+    answers the take sent again at a reconnection) still ends the handoff."""
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(target)
+    take = _hand_off(giver, target)
+    target.receive_until("relay_update", lambda m: m["relay"]["baton_free_in_s"] == 0)
+    armed = _fail_the_next_team_commit(monkeypatch)
+
+    _taken(target, take)
+    assert not armed and load_team(relay_race).baton_free is True
+    _taken(target, take)
+
+    assert load_team(relay_race).baton_free is False
+    assert [m for m in target.skipped if m["type"] == "relay_update"][-1]["relay"]["role"] == (
+        "holder"
+    )
+
+
+def test_a_flip_that_fails_tells_the_giver_it_still_holds_the_baton(monkeypatch, relay_race, mods):
+    """The giver's mod has locked its gates to send its state: when the flip
+    cannot be written, the update it waits for still comes, and the handoff
+    can be asked again."""
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(target)
+    release = _release(giver, target.participant_id)
+    armed = _fail_the_next_team_commit(monkeypatch)
+
+    giver.send(
+        {
+            "type": "relay_state",
+            "handoff_id": release["handoff_id"],
+            "state": STATE,
+            "igt_ms": 5_000,
+        }
+    )
+    barrier(giver)
+
+    updates = [m for m in giver.skipped if m["type"] == "relay_update"]
+    assert not armed
+    assert updates and updates[-1]["relay"]["role"] == "holder"
+    assert load_team(relay_race).holder_id == UUID(giver.participant_id)
+    assert not _live_take_timers()
+    _taken(target, _hand_off(giver, target))
+    assert load_team(relay_race).holder_id == UUID(target.participant_id)
 
 
 def test_a_pending_take_is_sent_again_to_a_reconnecting_receiver(

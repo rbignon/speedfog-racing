@@ -173,12 +173,23 @@ async def abandon_inactive_participants(
 def _still_inactive(cutoff: datetime) -> Callable[[RelayTeam, Participant], bool]:
     """A relay member found inactive, judged again on their row read under the
     baton's locks (their mod may have come back meanwhile): offline since
-    before ``cutoff`` while PLAYING, or still a no-show. Abandons them."""
+    before ``cutoff`` while PLAYING, or still a no-show. Abandons them. A
+    PLAYING member whose mod is connected is never offline, whatever their
+    stamp says (an arrival the database refused to record leaves one, until
+    ``sync_offline_stamps`` clears it)."""
+    from speedfog_racing.websocket.race.manager import manager
 
     def out(team: RelayTeam, member: Participant) -> bool:
         since = _utc(member.last_igt_change_at)
+        room = manager.get_room(team.race_id)
+        offline = room is None or member.id not in room.mods
         inactive = team.race.status == RaceStatus.RUNNING and (
-            (member.status == ParticipantStatus.PLAYING and since is not None and since < cutoff)
+            (
+                member.status == ParticipantStatus.PLAYING
+                and since is not None
+                and since < cutoff
+                and offline
+            )
             or member.status in (ParticipantStatus.REGISTERED, ParticipantStatus.READY)
         )
         if inactive:
@@ -297,6 +308,9 @@ async def inactivity_monitor_loop(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Periodic loop that checks for inactive participants."""
+    # Local import: the websocket package imports this module's services.
+    from speedfog_racing.websocket.race.relay import sync_offline_stamps
+
     logger.info(
         "Inactivity monitor started (timeout=%s, poll=%ds)",
         INACTIVITY_TIMEOUT,
@@ -307,6 +321,11 @@ async def inactivity_monitor_loop(
             await _expire_speedrun_sessions(session_maker)
         except Exception:
             logger.exception("Speedrun session expiry error")
+        try:
+            # First: the passes below judge the stamps it sets right.
+            await sync_offline_stamps(session_maker)
+        except Exception:
+            logger.exception("Relay offline stamp check failed")
         try:
             affected, abandoned_ids = await abandon_inactive_participants(session_maker)
             try:

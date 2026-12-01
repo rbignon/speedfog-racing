@@ -94,7 +94,15 @@ def _team_not_found() -> HTTPException:
 async def _new_team(
     db: AsyncSession, race: Race, *, name: str | None, placeholder: bool
 ) -> RelayTeam:
-    """An empty team after the race's others, in the next color of the palette."""
+    """An empty team after the race's others, in the next color of the palette.
+
+    The race's row is locked first, so two teams created at once do not read
+    the same names and colors. ``FOR NO KEY UPDATE``: a registration's insert
+    holds a key share on that row, which a plain ``FOR UPDATE`` would wait
+    for, two creators then waiting on each other. Taken after any team row
+    (``vacate_team``), the order of the start. A no-op on SQLite.
+    """
+    await db.execute(select(Race.id).where(Race.id == race.id).with_for_update(key_share=True))
     rows = await db.execute(
         select(RelayTeam.name, RelayTeam.color_index).where(RelayTeam.race_id == race.id)
     )
@@ -286,9 +294,10 @@ async def create_relay_team(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_not_banned),
 ) -> RaceDetailResponse:
-    """The organizer adds an empty placeholder team; a runner creates a team they join."""
+    """The organizer adds an empty placeholder team; anyone else creates a team
+    they join, an admin included: the page gives them the runner's button."""
     race = await _load_relay_race(db, race_id)
-    if _is_organizer(race, user):
+    if race.organizer_id == user.id:
         await _new_team(db, race, name=request.name, placeholder=True)
         return await _finish(db, race, user)
     if not race.relay_runners_create_teams:

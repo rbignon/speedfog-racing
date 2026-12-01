@@ -49,6 +49,10 @@ RELAY_OFFLINE_WAIT_S = 60
 RELAY_RELEASE_TIMEOUT_S = 15.0
 # Seconds a new holder has to acknowledge a relay_take; then the baton is free.
 RELAY_TAKE_TIMEOUT_S = 30.0
+# Freeing an unacknowledged take is tried that many times, that many seconds
+# apart, when the database refuses the write.
+RELAY_TAKE_FREE_ATTEMPTS = 3
+RELAY_TAKE_RETRY_S = 5.0
 
 # The largest save token: the mod writes it as the seed's 24 token flags
 # (``token_bits``), and 0, a save with none of them raised, is never drawn.
@@ -109,9 +113,9 @@ def relay_flags(graph_json: Mapping[str, Any]) -> dict[str, int] | None:
     """The flags of the seed's 4.16 relay block, one per field of
     ``RelayFlags`` (the block's keys but ``warp_flag_count`` and ``loot``),
     or None unless the block is an object holding a ``loot`` object (possibly
-    empty) and each of those flags as an integer: what ``seed_has_relay``
-    tells, so a relay seed's flags always build the ``RelayFlags`` a mod is
-    sent."""
+    empty) and each of those flags as an integer the mod can read (a u32):
+    what ``seed_has_relay`` tells, so a relay seed's flags always build the
+    ``RelayFlags`` a mod is sent, and that mod always parses them."""
     # Local import: websocket.schemas pulls in the services package, which
     # imports this module.
     from speedfog_racing.websocket.schemas import RelayFlags
@@ -119,10 +123,11 @@ def relay_flags(graph_json: Mapping[str, Any]) -> dict[str, int] | None:
     block = graph_json.get(RELAY_PLUGIN)
     if not isinstance(block, dict) or not isinstance(block.get("loot"), dict):
         return None
-    flags: dict[str, Any] = {key: block.get(key) for key in RelayFlags.model_fields}
-    if not all(isinstance(v, int) and not isinstance(v, bool) for v in flags.values()):
+    try:
+        flags = RelayFlags.model_validate({key: block.get(key) for key in RelayFlags.model_fields})
+    except ValidationError:
         return None
-    return flags
+    return flags.model_dump()
 
 
 def relay_cap(total_layers: int, active_members: int) -> int:

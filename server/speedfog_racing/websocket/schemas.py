@@ -201,17 +201,22 @@ class CharacterState(BaseModel):
     grace_flags: list[CharacterStateInt] = Field(default_factory=list, max_length=1000)
 
 
+# What the mod's ``RelayFlags`` reads each key into (a u32): one outside it
+# would fail the parse of the whole ``auth_ok``.
+RelayFlagInt = Annotated[int, Field(strict=True, ge=0, le=2**32 - 1)]
+
+
 class RelayFlags(BaseModel):
     """The integer keys of the seed's relay block but ``warp_flag_count``."""
 
-    lock_flag: int
-    chapel_warp_flag: int
-    travel_lock_flag: int
-    roundtable_warp_flag: int
-    warp_flag_base: int
-    zone_flag_base: int
-    token_flag_base: int
-    token_bits: int
+    lock_flag: RelayFlagInt
+    chapel_warp_flag: RelayFlagInt
+    travel_lock_flag: RelayFlagInt
+    roundtable_warp_flag: RelayFlagInt
+    warp_flag_base: RelayFlagInt
+    zone_flag_base: RelayFlagInt
+    token_flag_base: RelayFlagInt
+    token_bits: RelayFlagInt
 
 
 class RelayInfo(BaseModel):

@@ -12,11 +12,13 @@ import pytest
 from sqlalchemy import select, update
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 import speedfog_racing.api.races as races_api
 import speedfog_racing.services.inactivity_monitor as monitor
 import speedfog_racing.websocket.race.mod as mod_ws
 import speedfog_racing.websocket.race.relay as relay_ws
+from speedfog_racing.api.relay_teams import vacate_team
 from speedfog_racing.database import Base
 from speedfog_racing.models import (
     TERMINAL_PARTICIPANT_STATUSES,
@@ -36,7 +38,7 @@ from speedfog_racing.services.relay import (
     race_teams_for_update,
 )
 from speedfog_racing.services.sanctions_service import disqualify
-from speedfog_racing.websocket.race.manager import RaceRoom, manager
+from speedfog_racing.websocket.race.manager import ModConnection, RaceRoom, manager
 from speedfog_racing.websocket.race.relay_mod import RelayModHandler
 
 from . import test_integration as _integration
@@ -53,6 +55,7 @@ from .relay_fixtures import (
     load_team,
     make_receiver,
     make_relay_race,
+    make_relay_seed,
     member_view,
     pass_gate,
     patch_member,
@@ -813,6 +816,156 @@ def test_start_and_reset_lock_the_teams_before_any_member_changes(
     assert str(statement).endswith("FOR UPDATE OF relay_teams")
 
 
+def test_the_start_judges_the_teams_read_under_their_locks(
+    monkeypatch, integration_client, relay_race
+):
+    """A first runner leaves while the organizer clicks Start: the start is
+    judged on the team as its lock finds it, whose next first runner is not
+    ready."""
+    leaver = UUID(_member(relay_race, 0, 0)["participant_id"])
+    patch_member(
+        relay_race, _member(relay_race, 0, 1)["participant_id"], status=ParticipantStatus.REGISTERED
+    )
+    real = races_api.lock_race_teams
+
+    async def lock_after_a_departure(db: AsyncSession, race_id: UUID) -> Any:
+        # Committed by the leaver's request while this one waited for the rows.
+        async with relay_race["db"]() as other:
+            race = await other.get(Race, race_id)
+            member = await other.get(Participant, leaver)
+            await vacate_team(other, race, member)
+            await other.delete(member)
+            await other.commit()
+        return await real(db, race_id)
+
+    monkeypatch.setattr(races_api, "lock_race_teams", lock_after_a_departure)
+
+    response = integration_client.post(
+        f"/api/races/{relay_race['race_id']}/start", headers=_auth(relay_race["organizer"])
+    )
+
+    assert response.status_code == 400, response.json()
+    name = relay_race["teams"][0]["name"]
+    assert response.json()["detail"] == f"{name}'s first runner is not ready"
+    assert load_race(relay_race).status == RaceStatus.SETUP
+    assert load_team(relay_race).holder_id is None
+
+
+def test_the_start_leaves_out_a_team_deleted_while_it_waited(
+    monkeypatch, integration_client, integration_db
+):
+    """A runner alone in their team leaves while the organizer clicks Start:
+    the team is deleted with them, and the start, which reads the teams again
+    under their locks, starts the others."""
+    relay_race = setup_relay_race(integration_db, team_count=3, team_size=1)
+    leaver = UUID(_member(relay_race, 2, 0)["participant_id"])
+    real = races_api.lock_race_teams
+
+    async def lock_after_a_departure(db: AsyncSession, race_id: UUID) -> Any:
+        async with relay_race["db"]() as other:
+            race = await other.get(Race, race_id)
+            member = await other.get(Participant, leaver)
+            await vacate_team(other, race, member)
+            await other.delete(member)
+            await other.commit()
+        return await real(db, race_id)
+
+    monkeypatch.setattr(races_api, "lock_race_teams", lock_after_a_departure)
+
+    response = integration_client.post(
+        f"/api/races/{relay_race['race_id']}/start", headers=_auth(relay_race["organizer"])
+    )
+
+    assert response.status_code == 200, response.json()
+    assert load_race(relay_race).status == RaceStatus.RUNNING
+    for index in (0, 1):
+        team = load_team(relay_race, index)
+        assert team.status == ParticipantStatus.READY
+        assert str(team.holder_id) == _member(relay_race, index, 0)["participant_id"]
+
+
+def test_a_reset_clears_a_validation_committed_while_it_waited(
+    monkeypatch, integration_client, relay_race
+):
+    """A member's save is validated (its own write, outside the team's lock)
+    while the reset closes the room: the reset decides on the members read
+    under the team locks, so the next start validates that member again."""
+    headers = _auth(relay_race["organizer"])
+    rid = relay_race["race_id"]
+    assert integration_client.post(f"/api/races/{rid}/start", headers=headers).status_code == 200
+    late = _member(relay_race, 0, 1)["participant_id"]
+    real = races_api.lock_race_teams
+
+    async def lock_after_a_validation(db: AsyncSession, race_id: UUID) -> Any:
+        async with relay_race["db"]() as other:
+            await other.execute(
+                update(Participant)
+                .where(Participant.id == UUID(late))
+                .values(
+                    status=ParticipantStatus.PLAYING,
+                    relay_validated=True,
+                    relay_token=123456,
+                    relay_bound=True,
+                )
+            )
+            await other.commit()
+        return await real(db, race_id)
+
+    monkeypatch.setattr(races_api, "lock_race_teams", lock_after_a_validation)
+
+    assert integration_client.post(f"/api/races/{rid}/reset", headers=headers).status_code == 200
+
+    member = load_member(relay_race, late)
+    assert (member.status, member.relay_validated, member.relay_token, member.relay_bound) == (
+        ParticipantStatus.REGISTERED,
+        False,
+        None,
+        False,
+    )
+
+
+@pytest.mark.parametrize("route", ["reset", "finish", "reroll-seed"])
+def test_every_route_locks_the_teams_before_the_race_row(
+    monkeypatch, integration_client, relay_race, route
+):
+    """One order for every relay write, the start's: the team rows, then the
+    race's own row. Two routes taking them in opposite orders (a reset and a
+    forced end on one running race, say) could each wait on the other."""
+    headers = _auth(relay_race["organizer"])
+    rid = relay_race["race_id"]
+    if route != "reroll-seed":
+        started = integration_client.post(f"/api/races/{rid}/start", headers=headers)
+        assert started.status_code == 200, started.json()
+    else:
+
+        async def spare_seed() -> None:
+            async with relay_race["db"]() as db:
+                await make_relay_seed(db, suffix="spare")
+                await db.commit()
+
+        asyncio.run(spare_seed())
+    seen: list[str] = []
+    real_lock = races_api.lock_race_teams
+    real_execute = AsyncSession.execute
+
+    async def lock(db: AsyncSession, race_id: UUID) -> Any:
+        seen.append("teams")
+        return await real_lock(db, race_id)
+
+    async def execute(self: AsyncSession, statement: Any, *args: Any, **kwargs: Any) -> Any:
+        if getattr(statement, "is_update", False) and statement.table.name == "races":
+            seen.append("race")
+        return await real_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(races_api, "lock_race_teams", lock)
+    monkeypatch.setattr(AsyncSession, "execute", execute)
+
+    response = integration_client.post(f"/api/races/{rid}/{route}", headers=headers)
+
+    assert response.status_code == 200, response.json()
+    assert seen[:2] == ["teams", "race"]
+
+
 # --- Forced end ---
 
 
@@ -840,6 +993,19 @@ def test_force_finish_puts_unfinished_teams_out(integration_client, relay_race, 
 @pytest.fixture
 async def session_maker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    await engine.dispose()
+
+
+@pytest.fixture
+async def own_connections(tmp_path) -> AsyncIterator[async_sessionmaker[AsyncSession]]:
+    """``session_maker`` with a connection per session (a file, no pool), for a
+    test that reads while another task writes: the in-memory database is one
+    connection shared by every session, where a reader that closes rolls back
+    what the writer has not committed yet."""
+    engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/relay.db", poolclass=NullPool)
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
     yield async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
@@ -1091,6 +1257,114 @@ async def test_a_departure_stamps_a_member_who_was_online(session_maker):
     assert _aware(member.last_igt_change_at) > _ago(1)
 
 
+def _connected(race_id: UUID, *participant_ids: UUID) -> RaceRoom:
+    """The race's room with a mod connected for each of ``participant_ids``;
+    the caller drops it from the manager."""
+    room = manager.get_or_create_room(race_id)
+    for pid in participant_ids:
+        room.mods[pid] = ModConnection(websocket=AsyncMock(), participant_id=pid, user_id=uuid4())
+    return room
+
+
+async def test_a_pass_stamps_the_runners_whose_departure_nothing_recorded(session_maker):
+    """A socket evicted on a failed send whose room went before its handler
+    exited, or a departure the database refused to write: the member is
+    offline with no stamp, and neither the 60 s nor the 30 minutes would ever
+    start. The monitor's pass starts them."""
+    relay = await _relay(session_maker)  # no stamp anywhere
+    team_id, (holder, waiting, third) = relay["teams"][0], relay["members"][0]
+    await _patch(session_maker, Participant, third, status=ParticipantStatus.READY)
+    _connected(relay["race_id"], relay["members"][1][0])  # someone of the other team only
+
+    try:
+        await relay_ws.sync_offline_stamps(session_maker)
+    finally:
+        manager.rooms.pop(relay["race_id"], None)
+
+    team = await _get(session_maker, RelayTeam, team_id)
+    assert _aware(team.holder_offline_since) > _ago(1)
+    for pid in (holder, waiting):
+        assert _aware((await _get(session_maker, Participant, pid)).last_igt_change_at) > _ago(1)
+    # A member not validated yet is a no-show, judged on the race's start.
+    assert (await _get(session_maker, Participant, third)).last_igt_change_at is None
+    # The connected holder of the other team is left alone.
+    other = await _get(session_maker, RelayTeam, relay["teams"][1])
+    assert other.holder_offline_since is None
+    connected = await _get(session_maker, Participant, relay["members"][1][0])
+    assert connected.last_igt_change_at is None
+
+
+async def test_a_pass_clears_the_stamps_of_a_runner_whose_mod_is_connected(session_maker):
+    """An arrival the database refused to write leaves the member stamped
+    offline while connected. The stamp must go, not merely be ignored: their
+    next departure would keep it, and count from long before it happened."""
+    relay = await _relay(session_maker)
+    team_id, (holder, waiting, _) = relay["teams"][0], relay["members"][0]
+    stale = _ago(45)
+    await _patch(session_maker, RelayTeam, team_id, holder_offline_since=stale)
+    for pid in (holder, waiting):
+        await _patch(session_maker, Participant, pid, last_igt_change_at=stale)
+    _connected(relay["race_id"], holder)
+
+    try:
+        await relay_ws.sync_offline_stamps(session_maker)
+    finally:
+        manager.rooms.pop(relay["race_id"], None)
+
+    team = await _get(session_maker, RelayTeam, team_id)
+    assert team.holder_offline_since is None
+    assert (await _get(session_maker, Participant, holder)).last_igt_change_at is None
+    # The member really offline keeps the departure already stamped.
+    left = await _get(session_maker, Participant, waiting)
+    assert _aware(left.last_igt_change_at) == stale
+
+
+async def test_a_pass_stamps_no_holder_of_a_free_baton(session_maker):
+    relay = await _relay(session_maker)
+    team_id = relay["teams"][0]
+    await _patch(session_maker, RelayTeam, team_id, baton_free=True)
+
+    await relay_ws.sync_offline_stamps(session_maker)
+
+    # Nobody waits for a free baton: its 60 s mean nothing.
+    assert (await _get(session_maker, RelayTeam, team_id)).holder_offline_since is None
+
+
+async def test_a_holder_stamped_by_a_pass_is_counted_down_to_its_team(session_maker, monkeypatch):
+    relay = await _relay(session_maker)
+    team_id, (_, waiting, _) = relay["teams"][0], relay["members"][0]
+    told: list[UUID] = []
+
+    async def updates(_maker: Any, _race_id: UUID, team: UUID, **_: Any) -> None:
+        told.append(team)
+
+    monkeypatch.setattr(relay_ws, "send_relay_updates", updates)
+    _connected(relay["race_id"], waiting, *relay["members"][1])  # team 2 whole: nothing to fix
+
+    try:
+        await relay_ws.sync_offline_stamps(session_maker)
+    finally:
+        manager.rooms.pop(relay["race_id"], None)
+
+    assert told == [team_id]  # the waiting runner's mod starts the 60 s countdown
+
+
+async def test_a_connected_runner_is_never_abandoned_on_a_stale_stamp(session_maker):
+    relay = await _relay(session_maker)
+    holder, waiting, _ = relay["members"][0]
+    for pid in (holder, waiting):
+        await _patch(session_maker, Participant, pid, last_igt_change_at=_ago(45))
+    _connected(relay["race_id"], holder)
+
+    try:
+        _, abandoned = await monitor.abandon_inactive_participants(session_maker)
+    finally:
+        manager.rooms.pop(relay["race_id"], None)
+
+    assert abandoned == {waiting}
+    assert (await _get(session_maker, Participant, holder)).status == ParticipantStatus.PLAYING
+
+
 async def test_restart_keeps_the_stamps_already_there(session_maker):
     relay = await _relay(session_maker)
     since = _ago(5)
@@ -1211,7 +1485,12 @@ async def test_one_failing_stale_team_does_not_stop_the_others(session_maker, mo
     assert (races, abandoned) == ([relay["race_id"]], {holders[calls[1]]})
 
 
-async def test_the_monitor_pass_goes_on_when_the_stale_team_check_fails(session_maker, monkeypatch):
+async def test_the_monitor_pass_goes_on_when_the_stale_team_check_fails(
+    own_connections, monkeypatch
+):
+    # The loop runs as a task while this test reads the chat: each needs its
+    # own connection.
+    session_maker = own_connections
     relay = await _relay(session_maker)
     # The other team finished; this one's last member still in, its holder, went
     # offline 31 minutes ago.

@@ -6,6 +6,7 @@ import pytest
 from fastapi import HTTPException
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from speedfog_racing import api
@@ -650,3 +651,60 @@ async def test_placement_counts_members_under_the_team_lock(
                 )
             assert refused.value.status_code == code
         assert late.relay_team_id is None
+
+
+async def test_an_admin_who_does_not_organize_the_race_creates_a_team_as_a_runner(
+    rt_client, rt_session, organizer, bob
+):
+    """A placeholder is the organizer's own tool: anyone else who creates a
+    team joins it, an admin included (the page offers them the runner's
+    button, and no way to delete a placeholder)."""
+    admin = await _user(rt_session, "admin", UserRole.ADMIN)
+    race = await _race(rt_session, organizer, [[bob]])
+    async with rt_client as client:
+        response = await client.post(
+            f"/api/races/{race.id}/relay-teams", json={}, headers=_auth(admin)
+        )
+
+    assert response.status_code == 200, response.text
+    team = response.json()["relay_teams"][-1]
+    member = await _member_of(rt_session, race, admin)
+    assert team["placeholder"] is False
+    assert team["member_ids"] == [str(member.id)]
+
+
+async def test_a_new_team_is_named_under_the_race_row_lock(
+    rt_session, organizer, alice, bob, monkeypatch
+):
+    """Two teams created at once must not read the same names and colors: the
+    race's row is locked before they are read. A lock that leaves key shares
+    alone, since each creator's own registration holds one on that row (two
+    plain ``FOR UPDATE`` would wait on each other)."""
+    from speedfog_racing.api.relay_teams import place_in_team
+    from speedfog_racing.schemas import RelayTeamChoice
+
+    race = await _race(rt_session, organizer, [[bob]])
+    seen: list[str] = []
+    real_execute = AsyncSession.execute
+
+    async def spy(self, statement, *args, **kwargs):
+        if getattr(statement, "is_select", False):
+            seen.append(str(statement.compile(dialect=postgresql.dialect())))
+        return await real_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", spy)
+    async with rt_session() as db:
+        loaded = (await db.execute(select(Race).where(Race.id == race.id))).scalar_one()
+        member = Participant(race_id=race.id, user_id=alice.id, color_index=0)
+        db.add(member)
+        seen.clear()
+        team = await place_in_team(
+            db, loaded, member, RelayTeamChoice(create_team=True), by_organizer=False
+        )
+        await db.commit()
+
+    assert (team.name, team.color_index) == ("Team 2", 1)
+    locks = [i for i, text in enumerate(seen) if "FROM races" in text and "FOR " in text]
+    names = [i for i, text in enumerate(seen) if "relay_teams.name" in text]
+    assert locks and names and locks[0] < names[0]
+    assert seen[locks[0]].endswith("FOR NO KEY UPDATE")

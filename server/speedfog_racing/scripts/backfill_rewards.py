@@ -11,7 +11,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from speedfog_racing.database import async_session_maker as default_session_maker
-from speedfog_racing.models import Participant, ParticipantStatus, User, UserRole
+from speedfog_racing.models import Participant, ParticipantStatus, Race, User, UserRole
 from speedfog_racing.rewards.catalog import (
     DAILY_STREAK_REWARD_THRESHOLD,
     VETERAN_RACE_THRESHOLD,
@@ -21,6 +21,13 @@ from speedfog_racing.rewards.service import RewardsService
 logger = logging.getLogger(__name__)
 
 DEFAULT_CUTOFF = date(2026, 4, 1)
+
+# The finishes the milestones count, as ``check_finish_reward_milestones``
+# does live: a relay finish is the team's and counts for no reward.
+_COUNTED_FINISH = (
+    Participant.status == ParticipantStatus.FINISHED,
+    Race.relay_team_size.is_(None),
+)
 
 
 async def backfill_rewards(
@@ -66,7 +73,8 @@ async def backfill_rewards(
         svc = RewardsService(db)
         eligible = await db.execute(
             select(Participant.user_id, func.count(Participant.id).label("finished"))
-            .where(Participant.status == ParticipantStatus.FINISHED)
+            .join(Race, Race.id == Participant.race_id)
+            .where(*_COUNTED_FINISH)
             .group_by(Participant.user_id)
             .having(func.count(Participant.id) >= VETERAN_RACE_THRESHOLD)
         )
@@ -85,7 +93,8 @@ async def backfill_rewards(
         svc = RewardsService(db)
         finishers = await db.execute(
             select(Participant.user_id, func.count(Participant.id).label("finished"))
-            .where(Participant.status == ParticipantStatus.FINISHED)
+            .join(Race, Race.id == Participant.race_id)
+            .where(*_COUNTED_FINISH)
             .group_by(Participant.user_id)
         )
         finisher_rows = list(finishers.all())

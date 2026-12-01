@@ -55,6 +55,10 @@ def _plain_graph() -> dict:
         ({k: v for k, v in RELAY_BLOCK.items() if k != "travel_lock_flag"}, False),
         ({**RELAY_BLOCK, "token_flag_base": "1050297900"}, False),
         ({**RELAY_BLOCK, "lock_flag": True}, False),
+        # A flag outside what the mod's u32 reads: its auth_ok would not parse.
+        ({**RELAY_BLOCK, "lock_flag": -1}, False),
+        ({**RELAY_BLOCK, "warp_flag_base": 2**32}, False),
+        ({**RELAY_BLOCK, "token_flag_base": 2**32 - 1}, True),
         ({}, False),
         ("x", False),
         (None, False),

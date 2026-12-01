@@ -44,6 +44,8 @@ from speedfog_racing.services.race_lifecycle import check_race_auto_finish
 from speedfog_racing.services.relay import (
     RELAY_REFUSAL_MESSAGES,
     RELAY_RELEASE_TIMEOUT_S,
+    RELAY_TAKE_FREE_ATTEMPTS,
+    RELAY_TAKE_RETRY_S,
     RELAY_TAKE_TIMEOUT_S,
     RelayRefusal,
     RelayTeamRow,
@@ -647,31 +649,60 @@ async def _take_timeout(
     their cap, the giver and the nominal holder included, may take it. Only
     while it is still this team's awaited take, its receiver still holds the
     baton and the baton can still move (a reset or a finish stops it). The
-    leaderboard is broadcast: the team's row stops naming a holder."""
+    leaderboard is broadcast: the team's row stops naming a holder.
+
+    A failure (the database refusing the write) is tried again,
+    ``RELAY_TAKE_FREE_ATTEMPTS`` times in all: a take left awaited keeps its
+    receiver unheard, and the baton theirs, until the 30 minute rule."""
     await asyncio.sleep(RELAY_TAKE_TIMEOUT_S)
-    try:
-        async with room.relay_lock:
-            if room.relay_pending.get(pending.team_id) is not pending:
-                return
-            async with session_maker() as db:
-                loaded = await _locked_team(db, graph, team_id=pending.team_id)
-                if loaded is None:
-                    return
-                team, _ = loaded
-                if team.holder_id != pending.target_id or team.baton_free or not _baton_moves(team):
-                    return
-                team.baton_free = True
-                race_id = team.race_id
-                await db.commit()
-            logger.info(
-                "Relay take not acknowledged, baton free: team=%s handoff=%s",
-                pending.team_id,
-                pending.handoff_id,
+    for attempt in range(1, RELAY_TAKE_FREE_ATTEMPTS + 1):
+        try:
+            await _free_unanswered_take(session_maker, room, pending, graph, retry=attempt > 1)
+            return
+        except Exception:
+            logger.exception(
+                "Relay take timeout failed: team=%s attempt=%d", pending.team_id, attempt
             )
-            await send_relay_updates(session_maker, race_id, pending.team_id, graph_json=graph)
-            await _broadcast_leaderboard(session_maker, race_id, graph)
-    except Exception:
-        logger.exception("Relay take timeout failed: team=%s", pending.team_id)
+        if attempt < RELAY_TAKE_FREE_ATTEMPTS:
+            await asyncio.sleep(RELAY_TAKE_RETRY_S)
+
+
+async def _free_unanswered_take(
+    session_maker: async_sessionmaker[AsyncSession],
+    room: "RaceRoom",
+    pending: PendingHandoff,
+    graph: dict[str, Any],
+    *,
+    retry: bool,
+) -> None:
+    """One attempt of ``_take_timeout``, under the baton's locks. It changes
+    nothing once the take is no longer awaited or its receiver no longer holds
+    the baton. A baton found free already is another's doing on the first
+    attempt, and nothing is said; on a ``retry`` it is the previous attempt's
+    write, whose tells may not have left: they are sent again."""
+    async with room.relay_lock:
+        if room.relay_pending.get(pending.team_id) is not pending:
+            return
+        async with session_maker() as db:
+            loaded = await _locked_team(db, graph, team_id=pending.team_id)
+            if loaded is None:
+                return
+            team, _ = loaded
+            if team.holder_id != pending.target_id or not _baton_moves(team):
+                return
+            race_id = team.race_id
+            if not team.baton_free:
+                team.baton_free = True
+                await db.commit()
+                logger.info(
+                    "Relay take not acknowledged, baton free: team=%s handoff=%s",
+                    pending.team_id,
+                    pending.handoff_id,
+                )
+            elif not retry:
+                return
+        await send_relay_updates(session_maker, race_id, pending.team_id, graph_json=graph)
+        await _broadcast_leaderboard(session_maker, race_id, graph)
 
 
 async def request_handoff(
@@ -761,7 +792,8 @@ async def store_state(
     answer to the release still flips, the receiver getting no state. Anything
     else flips nothing (the release it answers is dropped), and the sender of
     any ``relay_state`` but a plain checkpoint gets a ``relay_update``: a giver
-    who already locked learns it still holds the baton.
+    who already locked learns it still holds the baton. So does the giver of
+    a flip the database refused to write.
     """
     async with room.relay_lock:
         flip: _Flip | None = None
@@ -771,6 +803,8 @@ async def store_state(
             if loaded is None:
                 return
             team, graph = loaded
+            # Read now: a failed commit leaves the row expired.
+            race_id, team_id = team.race_id, team.id
             pending = room.relay_pending.get(team.id)
             answered = (
                 pending
@@ -828,12 +862,25 @@ async def store_state(
                     target = None
                 if target is not None:
                     assert handoff_id is not None
-                    flip = await _flip(
-                        session_maker, db, room, team, target, handoff_id=handoff_id, graph=graph
-                    )
+                    try:
+                        flip = await _flip(
+                            session_maker,
+                            db,
+                            room,
+                            team,
+                            target,
+                            handoff_id=handoff_id,
+                            graph=graph,
+                        )
+                    except Exception:
+                        # Nothing changed hands. The giver's mod locked its
+                        # gates to send this state: the update below tells it
+                        # that it still holds the baton.
+                        logger.exception(
+                            "Relay flip failed: team=%s handoff=%s", team_id, handoff_id
+                        )
                 elif kept:
                     await db.commit()
-            race_id, team_id = team.race_id, team.id
         if flip is not None:
             await _after_flip(session_maker, room, flip, graph)
         elif handoff_id is not None or not holder:
@@ -935,11 +982,13 @@ async def confirm_taken(
                     "Ignored relay_taken: participant=%s handoff=%s", participant_id, handoff_id
                 )
                 return
-            _set_pending(room, team.id, None)
+            race_id, team_id = team.race_id, team.id
             if team.holder_id == participant_id and team.baton_free:
                 team.baton_free = False
                 await db.commit()
-            race_id, team_id = team.race_id, team.id
+            # Forgotten once written: after a failed write the take is still
+            # awaited, and the receiver's next relay_taken ends it.
+            _set_pending(room, team_id, None)
         logger.info("Relay take acknowledged: team=%s handoff=%s", team_id, handoff_id)
         await send_relay_updates(session_maker, race_id, team_id, graph_json=graph)
         await _broadcast_leaderboard(session_maker, race_id, graph)
@@ -1329,3 +1378,120 @@ async def stamp_offline_runners(session_maker: async_sessionmaker[AsyncSession])
             holders,
             runners,
         )
+
+
+def _stamp_is_wrong(stamp: datetime | None, *, connected: bool, timed: bool) -> bool:
+    """Whether an offline stamp disagrees with the runner's socket: one left on
+    a connected runner, or none on an absent runner whose absence is ``timed``."""
+    return stamp is not None if connected else timed and stamp is None
+
+
+async def sync_offline_stamps(session_maker: async_sessionmaker[AsyncSession]) -> None:
+    """At each pass of the inactivity monitor: on every running relay race, the
+    offline stamps of the teams still in the race are brought back in line
+    with the sockets, for what the connection hooks missed
+    (``member_connection_changed`` refused by the database, or never called:
+    a socket evicted on a failed send whose room went before its handler
+    exited).
+
+    - A member in the race whose mod is connected carries no stamp, and
+      neither does their team when they hold its baton. A stamp left there
+      would be kept by their next departure, and count from long before it.
+    - A PLAYING member whose mod is absent, with no stamp, is offline from
+      now, and so is an absent holder (a free baton excepted: nobody waits for
+      it), as at a server start (``stamp_offline_runners``). The team's mods
+      are told when the holder's stamp changed: they count the 60 s down.
+
+    The teams are found without a lock; each one that needs a change is read
+    again and written under the baton's locks, the sockets being read once
+    its row is held: a mod connecting meanwhile waits on that row in its own
+    hook, which then has the last word. A team that fails is logged and
+    skipped.
+    """
+    from speedfog_racing.websocket.race.manager import manager
+
+    def online(race_id: uuid.UUID) -> Collection[uuid.UUID]:
+        room = manager.get_room(race_id)
+        return room.mods if room is not None else ()
+
+    in_race = (ParticipantStatus.READY, ParticipantStatus.PLAYING)
+    async with session_maker() as db:
+        rows = (
+            await db.execute(
+                select(
+                    RelayTeam.race_id,
+                    RelayTeam.id,
+                    RelayTeam.holder_id,
+                    RelayTeam.baton_free,
+                    RelayTeam.holder_offline_since,
+                    Participant.id,
+                    Participant.status,
+                    Participant.last_igt_change_at,
+                )
+                .join(Race, Race.id == RelayTeam.race_id)
+                .join(Participant, Participant.relay_team_id == RelayTeam.id)
+                .where(
+                    Race.status == RaceStatus.RUNNING,
+                    RelayTeam.status.in_(in_race),
+                    Participant.status.not_in(TERMINAL_PARTICIPANT_STATUSES),
+                )
+            )
+        ).all()
+    wrong: dict[uuid.UUID, uuid.UUID] = {}
+    for race_id, team_id, holder_id, baton_free, holder_since, member_id, status, since in rows:
+        here = member_id in online(race_id)
+        if _stamp_is_wrong(since, connected=here, timed=status == ParticipantStatus.PLAYING) or (
+            holder_id == member_id
+            and _stamp_is_wrong(holder_since, connected=here, timed=not baton_free)
+        ):
+            wrong[team_id] = race_id
+
+    for team_id, race_id in wrong.items():
+        try:
+            await _sync_team_stamps(session_maker, race_id, team_id, online)
+        except Exception:
+            logger.exception("Relay offline stamps not set right: team=%s", team_id)
+
+
+async def _sync_team_stamps(
+    session_maker: async_sessionmaker[AsyncSession],
+    race_id: uuid.UUID,
+    team_id: uuid.UUID,
+    online: Callable[[uuid.UUID], Collection[uuid.UUID]],
+) -> None:
+    """``sync_offline_stamps`` for one team, under the baton's locks."""
+    async with relay_section(race_id):
+        changed = holder_changed = False
+        async with session_maker() as db:
+            team = (await db.execute(team_for_update(team_id=team_id))).scalar_one_or_none()
+            if (
+                team is None
+                or team.race.status != RaceStatus.RUNNING
+                or team.status not in (ParticipantStatus.READY, ParticipantStatus.PLAYING)
+            ):
+                return
+            # Read once the row is held: see ``sync_offline_stamps``.
+            connected = online(race_id)
+            now = datetime.now(UTC)
+            for member in team.members:
+                if member.status in TERMINAL_PARTICIPANT_STATUSES:
+                    continue
+                here = member.id in connected
+                if _stamp_is_wrong(
+                    member.last_igt_change_at,
+                    connected=here,
+                    timed=member.status == ParticipantStatus.PLAYING,
+                ):
+                    member.last_igt_change_at = None if here else now
+                    changed = True
+                if team.holder_id == member.id and _stamp_is_wrong(
+                    team.holder_offline_since, connected=here, timed=not team.baton_free
+                ):
+                    team.holder_offline_since = None if here else now
+                    changed = holder_changed = True
+            if changed:
+                await db.commit()
+        if changed:
+            logger.info("Relay offline stamps set right: team=%s", team_id)
+        if holder_changed:
+            await send_relay_updates(session_maker, race_id, team_id)

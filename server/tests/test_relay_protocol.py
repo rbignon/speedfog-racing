@@ -4,9 +4,11 @@ import asyncio
 import json
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import selectinload
 
 from speedfog_racing.models import (
@@ -19,6 +21,7 @@ from speedfog_racing.models import (
 )
 from speedfog_racing.services.relay import RelayTeamRow, baton_free_in_s
 from speedfog_racing.websocket.race.manager import RaceRoom, relay_team_to_info
+from speedfog_racing.websocket.race.mod import handle_mod_websocket
 from speedfog_racing.websocket.race.relay import build_relay_info
 from speedfog_racing.websocket.schemas import RELAY_OLD_MOD_MESSAGE
 
@@ -277,3 +280,19 @@ def test_a_setup_row_sent_to_the_mods_reads_ready_once_its_first_runner_is():
     assert wire_status() == "registered"  # a ready teammate is not enough
     first.status = ParticipantStatus.READY
     assert wire_status() == "ready"
+
+
+async def test_a_mod_socket_whose_race_lookup_fails_is_refused_not_dropped():
+    """The lookup that picks the handler runs before any handler exists: its
+    failure must still end as a logged refusal, which a mod retries, instead
+    of an unhandled error in the handshake."""
+    websocket = AsyncMock()
+
+    def no_database() -> None:
+        raise OperationalError("statement", {}, Exception("connection lost"))
+
+    await handle_mod_websocket(websocket, uuid.uuid4(), no_database)  # type: ignore[arg-type]
+
+    websocket.accept.assert_not_awaited()
+    websocket.close.assert_awaited_once()
+    assert websocket.close.await_args.kwargs["code"] == 1011

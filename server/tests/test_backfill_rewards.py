@@ -591,3 +591,38 @@ async def test_backfill_molten_aura_idempotent(async_session_maker):
             .all()
         )
         assert len(rows) == 1
+
+
+async def test_backfill_counts_no_relay_finish(async_session_maker):
+    """A relay finish is the team's: the live milestone check leaves relay
+    races out, and so does the backfill, or a rerun would grant what the
+    race itself never did."""
+    async with async_session_maker() as db:
+        member = User(twitch_id="t-relay", twitch_username="relayer")
+        db.add(member)
+        await db.commit()
+        await db.refresh(member)
+        member_id = member.id
+        for i in range(VETERAN_RACE_THRESHOLD):
+            race = Race(
+                name=f"relay-{i}",
+                status=RaceStatus.FINISHED,
+                organizer_id=member_id,
+                relay_team_size=2,
+            )
+            db.add(race)
+            await db.flush()
+            db.add(
+                Participant(race_id=race.id, user_id=member_id, status=ParticipantStatus.FINISHED)
+            )
+        await db.commit()
+
+    await backfill_rewards(async_session_maker, cutoff=date(2020, 1, 1))
+
+    async with async_session_maker() as db:
+        badges = set(
+            (await db.execute(select(BadgeGrant.badge_id).where(BadgeGrant.user_id == member_id)))
+            .scalars()
+            .all()
+        )
+    assert badges.isdisjoint({"frog", "veteran"})

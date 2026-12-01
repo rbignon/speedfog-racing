@@ -764,10 +764,10 @@ async def _apply_ban_side_effects(db: AsyncSession, user: User, *, by: User) -> 
 
     Races not started: the entry is removed, unless it is under review
     (detections or a disqualification), which stays as evidence. Races in
-    progress: the entry is disqualified (on a relay race, with its whole team,
-    as by the race staff). Pending invitations, signups to
-    events still open and active training sessions go; open mod connections
-    are closed and open spectator connections lose the chat.
+    progress: the entry is disqualified (on a relay race, the runner alone:
+    the team plays on with its other members). Pending invitations, signups
+    to events still open and active training sessions go; open mod
+    connections are closed and open spectator connections lose the chat.
     """
     now = datetime.now(UTC)
     participations = (

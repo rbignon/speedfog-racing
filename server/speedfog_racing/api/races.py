@@ -2088,12 +2088,17 @@ async def start_race(
     trusted = user.role.at_least(UserRole.TRUSTED)
     if race.is_relay:
         min_participants = 0
+        # Teams and members change together: the team rows are locked first,
+        # and the start is judged on the teams and members read again under
+        # those locks (a first runner may have left or moved since the load).
+        await lock_race_teams(db, race.id)
+        race = await _get_race_or_404(
+            db, race_id, load_participants=True, load_casters=True, fresh=True
+        )
         relay_error = relay_start_error(race)
         if relay_error is not None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=relay_error)
         room = manager.get_room(race.id)
-        # Teams and members change together: the team rows are locked first.
-        await lock_race_teams(db, race.id)
         # A holder not connected is offline from the race start: the 60 s run
         # from the countdown's end.
         prepare_relay_start(race, connected=room.mods if room else (), now=started_at)
@@ -2265,6 +2270,10 @@ async def apply_seed_reroll(
     """
     race_id = race.id
     is_daily = race.daily_date is not None
+    if race.is_relay:
+        # Teams and members change together: the team rows are locked first,
+        # before the race's own row (the start's order).
+        await lock_race_teams(db, race.id)
     try:
         await reroll_seed_for_race(
             db,
@@ -2331,8 +2340,7 @@ async def apply_seed_reroll(
 
     if race.is_relay:
         # A relay race never is a daily; a reroll in setup finds fresh teams, kept
-        # so. Teams and members change together: the team rows are locked first.
-        await lock_race_teams(db, race.id)
+        # so (their rows are locked since the top).
         reset_relay_race(race)
 
     # Reroll always announces in the participants chat. The daily page
@@ -2453,6 +2461,20 @@ async def reset_race(
     # Close all WebSocket connections before mutating state
     await manager.close_room(race_id, code=1000, reason="Race reset")
 
+    if race.is_relay:
+        # Teams and members change together: the team rows are locked first,
+        # before the race's own row (the start's order). The members are then
+        # read again: a member's own write (its save validated) is committed
+        # outside the team's lock, and one landing since the race was loaded
+        # would otherwise survive the reset.
+        await lock_race_teams(db, race.id)
+        await db.execute(
+            select(Participant)
+            .where(Participant.race_id == race.id)
+            .options(selectinload(Participant.user))
+            .execution_options(populate_existing=True)
+        )
+
     # Back in SETUP with a played seed: a reroll or a deletion keeps it CONSUMED.
     await _transition_status(
         db,
@@ -2462,10 +2484,6 @@ async def reset_race(
         started_at=None,
         seed_played=True,
     )
-
-    if race.is_relay:
-        # Teams and members change together: the team rows are locked first.
-        await lock_race_teams(db, race.id)
 
     for p in race.participants:
         if p.status == ParticipantStatus.DISQUALIFIED:
@@ -2505,6 +2523,11 @@ async def finish_race(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Can only force-finish a running race",
         )
+
+    if race.is_relay:
+        # The team rows before the race's own row, the order of every relay
+        # write (``finalize_race`` puts the teams out under these locks).
+        await lock_race_teams(db, race.id)
 
     await _transition_status(
         db, race, [RaceStatus.RUNNING], RaceStatus.FINISHED, finished_at=datetime.now(UTC)

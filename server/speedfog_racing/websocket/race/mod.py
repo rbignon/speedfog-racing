@@ -1533,10 +1533,17 @@ async def handle_mod_websocket(
     # Local import: the relay handler builds on this module.
     from speedfog_racing.websocket.race.relay_mod import RelayModHandler
 
-    async with session_maker() as db:
-        relay_team_size = (
-            await db.execute(select(Race.relay_team_size).where(Race.id == race_id))
-        ).scalar_one_or_none()
+    try:
+        async with session_maker() as db:
+            relay_team_size = (
+                await db.execute(select(Race.relay_team_size).where(Race.id == race_id))
+            ).scalar_one_or_none()
+    except Exception:
+        # No handler yet, so none of its error path: refused here, and logged.
+        # The mod connects again.
+        logger.exception("Mod connection refused, race lookup failed: race=%s", race_id)
+        await websocket.close(code=1011, reason="Server error")
+        return
     handler_class = RaceModHandler if relay_team_size is None else RelayModHandler
     handler = handler_class(websocket, race_id, session_maker)
     await handler.run()
