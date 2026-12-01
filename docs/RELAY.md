@@ -57,7 +57,8 @@ share:
 
 `Seed.relay` is true when `relay` is the whole 4.16 block: an object holding a
 `loot` object (possibly empty) and each flag of the table but `warp_flag_count` as
-an integer (`seed_has_relay` in `services/relay.py`). A seed exported without a
+an integer from 0 to 2^32 - 1, what the mod reads each into (`seed_has_relay` in
+`services/relay.py`; a flag outside it would fail the parse of the whole `auth_ok`). A seed exported without a
 build, an earlier block, or a block missing one of those flags is not a relay seed.
 The pool scan sets it when it adds a seed, and an indexed column serves every
 filter, so no query parses `graph_json`. The migrations backfill the seeds scanned
@@ -137,7 +138,10 @@ for an unknown user carries none, the invitee picks on the invite page.
   runner already in a team who joins another is moved, in one step, and is not
   registered twice. Leaving one's team is leaving the race.
 - A team a runner created disappears when it empties; a placeholder (created by the
-  organizer) stays empty until the organizer deletes it, which needs it empty.
+  organizer) stays empty until the organizer deletes it, which needs it empty. Only
+  the race's own organizer creates a placeholder: anyone else who creates a team
+  joins it, an admin included (the page gives an admin the runner's button, and no
+  way to delete a placeholder).
 - When `relay_runners_create_teams` is off, runners only join the organizer's
   teams; the organizer may still create teams and move runners.
 - With open registration, `max_participants` counts runners, not teams: a runner
@@ -148,7 +152,10 @@ for an unknown user carries none, the invitee picks on the invite page.
   remaining member by `created_at` (none when the team is left empty). Choosing a
   first runner takes the team's row lock, as placement does, and reads the chosen
   member again under it. A new team takes the next color of the palette (highest plus
-  one) and its members take the team color.
+  one) and its members take the team color. Its color and its default name are read
+  under a lock on the race's row, so two teams created at once get different ones
+  (`_new_team`: `FOR NO KEY UPDATE`, which does not wait for the key share a
+  registration's insert holds on that row).
 - Members and the organizer rename a team and choose its first runner; the first
   runner must be a member.
 - Placement locks the team rows it decides on (`SELECT ... FOR UPDATE`, ascending id,
@@ -184,9 +191,11 @@ for an unknown user carries none, the invitee picks on the invite page.
 - At least 2 teams that count, otherwise `At least 2 teams are required to start a relay race`.
 - Each such team needs its first runner READY, the runner its run starts with, otherwise `<team name>'s first runner is not ready` (`<team name> has no first runner` for a team whose first runner is missing, which only data older than the rule of "Who may do what" can show). Its other members need not be ready: a first runner alone may start their team's run.
 
+The start locks the race's teams first (`lock_race_teams`) and judges them, with their members, as read again under those locks: a first runner who left or moved while the organizer clicked is not the one the start counts on.
+
 `prepare_relay_start` then fixes the teams: each started team becomes READY and its baton goes to `first_runner_id`. The members who are not READY keep their status (REGISTERED, or DISQUALIFIED after a reset, until the organizer cancels it in setup): a REGISTERED member is still in the race, as a solo runner who has not connected yet, and may connect and join the run later (their first report validates their save; "Cap"); the no-show rule takes them out 30 minutes into the race otherwise ("Lifecycle"). A holder whose mod is not connected at the start is stamped offline from the race's `started_at` (`holder_offline_since`), the countdown's end: the 60 s wait starts with the race, and reads 60 through the countdown. After the start broadcasts, every connected member's mod gets a `relay_update` (`send_row_relay_updates`, team by team): its `holder_id`, its own `role`, `team_status` READY. The start marks every participant connection playing (a REGISTERED member's page stays behind the spoiler wall), then gives the ones already out their own status back (a runner disqualified before a reset).
 
-A reset (`reset_race`) calls `reset_relay_race`: every team goes through `reset_relay_team` and every member gets `relay_zones = 0`, `relay_validated = False`, `relay_token = None` and `relay_bound = False` (the members out return to REGISTERED with the other participants, except a DISQUALIFIED member, who stays so until the organizer cancels it in setup). Names, colors, placeholders and `first_runner_id` survive, so the setup choices are kept. A seed re-roll calls it too; it only ever happens in setup, where the teams are already fresh.
+A reset (`reset_race`) calls `reset_relay_race`: every team goes through `reset_relay_team` and every member gets `relay_zones = 0`, `relay_validated = False`, `relay_token = None` and `relay_bound = False` (the members out return to REGISTERED with the other participants, except a DISQUALIFIED member, who stays so until the organizer cancels it in setup). Names, colors, placeholders and `first_runner_id` survive, so the setup choices are kept. The reset locks the team rows before it writes the race's own row, then reads the members again before it resets them: a member's validation is that member's own write, outside the team's lock, and one committed since the race was loaded (the room is still closing) would otherwise survive the reset and leave a member the next start never validates. A seed re-roll calls `reset_relay_race` too, its teams locked first as well; it only ever happens in setup, where the teams are already fresh.
 
 ## Baton
 
@@ -228,7 +237,10 @@ then goes back to them.
   baton: the state is stored (below), then the baton flips to the target, unless the
   target is out by then, or at or over the cap, which may have dropped since the
   request (a teammate's save validated, "Cap"): the giver then gets `relay_refused`
-  `target_at_cap` and a `relay_update`, and keeps the baton.
+  `target_at_cap` and a `relay_update`, and keeps the baton. A flip the database
+  refuses to write changes nothing either: it is logged, and the giver, whose mod
+  locked its gates to send the state, gets the `relay_update` that says it still
+  holds the baton.
 - **`relay_state` with `handoff_id` null** from the holder: a checkpoint, stored the
   same way, no flip, no answer. The mod sends one at each zone entry, so a takeover
   after a crash has something recent.
@@ -290,12 +302,20 @@ then goes back to them.
   receiver plays on. The team's `last_igt_change_at` stays the flip's: it is the
   wrong-save guard's wall reference too, and a game whose ack was lost with its socket
   has played on since the take's IGT write (its first accepted report moves the stamp).
+  The awaited take is forgotten once that write is done, not before: after a write
+  the database refused, the receiver's next `relay_taken` (its mod answers the take
+  sent again at a reconnection) still ends the handoff.
 - **Timer**: a take still pending after 30 s sets `baton_free`, sends
   `relay_update` and broadcasts the leaderboard (the team's row stops naming a
   holder): any teammate under their cap, the giver and the receiver included,
   may take it. It does so only while the receiver still holds the baton and the baton
   can still move (race running, team ready or playing); closing the room (a reset or a
-  deletion) cancels it. A release not answered in 15 s is dropped at the next request
+  deletion) cancels it. A failure (the database refusing the write, or the tells
+  that follow it) is tried again, `RELAY_TAKE_FREE_ATTEMPTS` (3) times in all,
+  `RELAY_TAKE_RETRY_S` apart: a take left awaited would keep its receiver unheard,
+  and the baton theirs, until the 30 minute rule, and a baton freed without a word
+  would leave the mods and the page naming a holder. A retry that finds the baton
+  free already under its receiver sends the two tells again. A release not answered in 15 s is dropped at the next request
   or by its own expiry check: the holder simply stays holder.
 - **`relay_state` before `relay_taken`**: a receiver whose take is pending is not heard
   there either: its state is not kept and the team IGT does not move.
@@ -324,6 +344,7 @@ then goes back to them.
 | 60 s     | `RELAY_OFFLINE_WAIT_S`    | An offline holder keeps the baton that long                    |
 | 15 s     | `RELAY_RELEASE_TIMEOUT_S` | The holder answers `relay_release` with its state              |
 | 30 s     | `RELAY_TAKE_TIMEOUT_S`    | The receiver acknowledges `relay_take`, else the baton is free |
+| 5 s      | `RELAY_TAKE_RETRY_S`      | Between two tries to free it, when the database refused one    |
 
 ### Where the receiver lands
 
@@ -446,8 +467,8 @@ UPDATE before a team's, so a transaction that writes rows of both tables locks i
 team rows explicitly first (`SELECT ... FOR UPDATE`), before it changes any member:
 
 - one team through `team_for_update` or its twin `RelayModHandler._team_select`: the
-  progress commits, `member_connection_changed`, `member_out` (every way out of
-  "Lifecycle"), and `finish_team`'s committing load;
+  progress commits, `member_connection_changed`, `sync_offline_stamps`, `member_out`
+  (every way out of "Lifecycle"), and `finish_team`'s committing load;
 - a race's teams in ascending id through `lock_race_teams` (`services/relay.py`): the
   start (`prepare_relay_start`), a reset and a reroll (`reset_relay_race`), the forced
   end (`finalize_race`);
@@ -455,6 +476,12 @@ team rows explicitly first (`SELECT ... FOR UPDATE`), before it changes any memb
   `api/relay_teams.py`: joins, moves, leaving, team deletion);
 - the restart (`stamp_offline_runners`) updates the teams in a statement before the one
   that updates the members.
+
+The race's own row comes after the team rows, for whatever writes both in one
+transaction: the start, a reset, a reroll and the organizer's forced end lock the
+teams before their `UPDATE` of the race, and a team creation locks the race's row
+(`_new_team`) after the team it vacated. The hard close commits its `UPDATE` of the
+race before it locks the teams.
 
 Two such transactions therefore never wait on each other in opposite orders. A write to
 one table only needs no order: a flip, a checkpoint and the take timer write the team, a
@@ -507,7 +534,9 @@ passes those entries. The row shape is in `docs/PROTOCOL.md` ("Relay rows"). A
 loader feeding these rows must not defer `RelayTeam.zone_history`.
 
 `handle_mod_websocket` gives a relay race's mods a `RelayModHandler`
-(`websocket/race/relay_mod.py`). Its entity for `status_update`, `event_flag` and
+(`websocket/race/relay_mod.py`), after one query that tells the race's kind; when
+that query fails the socket is refused before its handshake (logged; the mod reads
+a failed connection and tries again). Its entity for `status_update`, `event_flag` and
 `zone_query` is the runner's `RelayTeam`, loaded with its members, so the shared
 handlers move the team's zone, layer, IGT, history and deaths, and a `player_update`
 is the team's row. Its 1 Hz load leaves out the race's teams (`raiseload`): they
@@ -663,8 +692,20 @@ Inactivity (`services/inactivity_monitor.py`, `INACTIVITY_TIMEOUT`, every minute
   goes out by this rule (as by the offline one), and the baton they leave is then free
   and untimed. A take restarts the stamp (the flip), so the runner who takes the baton
   gets the whole 30 minutes for their first report.
+- `sync_offline_stamps` (`websocket/race/relay.py`) runs first at each pass and sets
+  the offline stamps right against the sockets, for what the connection hooks missed:
+  a hook the database refused, or one never called (a socket evicted on a failed send
+  whose room went before its handler exited). A member in the race whose mod is
+  connected loses their stamp, and their team its `holder_offline_since` when they
+  hold the baton: kept, it would pass for their next departure's, and count from long
+  before it. A PLAYING member whose mod is absent with no stamp is offline from now,
+  and so is an absent holder whose baton is not free (the team's mods are told, and
+  count the 60 s down), as at a restart. Each team that needs it is written under the
+  baton's locks, the sockets read once its row is held: a mod connecting meanwhile
+  waits on that row in its own hook, which then has the last word.
 - Each runner the monitor takes out is judged again under the locks (their mod may have
-  come back), and its lines are posted there, the team's after the member's. Each relay
+  come back: a PLAYING member whose mod is connected is never offline, whatever their
+  stamp says), and its lines are posted there, the team's after the member's. Each relay
   operation runs on its own: one failing (a deadlock abort) is logged and the pass goes
   on, the solo abandons already committed included.
 
@@ -734,7 +775,7 @@ Race creation (`/race/new`): Relay is a fourth tile of the Format field, next to
 
 Setup page (`/race/[id]`): the participant list of the left sidebar becomes `RelayTeamList`, grouped by team in the server's order. A team has a header (color, name, members / size, "Edit" for its members and the organizer, "Delete" for the organizer on an empty team), a "Starts: <runner>" line (the team's first runner; "Change" opens a select of the members) and the usual `ParticipantCard` per member. A team with a free slot ends with a dashed button, "+ Join this team" for a visitor and "Move to this team" for a runner of another team (`teamSlotAction`); "+ Create a team" closes the list (always for the organizer, who adds an empty placeholder team; for a runner or visitor who can register only while "Runners can create teams" is on). That checkbox is the organizer's, and when it is off the header maximum counts the teams' seats (`relayCapacity`), never above the open-registration maximum the server enforces, and the race is full when they are. The cross of a card (organizer) opens a menu: "Move to <team>" for each team with a free slot, and "Remove from race". The map slot's join button reads "Pick a team to join" and scrolls to the list. The start button follows `relayStartBlocker` (the server's `relay_start_error` texts), for every role.
 
-The team list follows other users' changes by re-fetching the REST race each time `raceStore.participants` is replaced while a relay race is in setup (every team change makes the server broadcast the leaderboard rows; the newest answer wins when fetches overlap); a member's live status comes from the `relay_members` of the team rows. The runner's own changes replace the race with the answer of the REST call (`onChanged`). `joinRace`, `acceptInvite` and `addParticipant` take an optional team choice (`{relay_team_id}` or `{create_team: true}`): the invite page and the organizer's add-participant search show a select of the teams with a free slot plus "New team" (`teamChoiceOptions`; an invite page offers it only while runners may create teams). The five team routes are `createRelayTeam`, `updateRelayTeam`, `deleteRelayTeam`, `joinRelayTeam` and `moveRelayParticipant` in `web/src/lib/api.ts`.
+The team list follows other users' changes by re-fetching the REST race when `raceStore.participants` is replaced while a relay race is in setup (every team change makes the server broadcast the leaderboard rows). One change is several broadcasts and every viewer's page hears them, so the requests are folded (`coalesced` in `web/src/lib/relay.ts`, which the solo page's re-fetch goes through too): one fetch 250 ms after the first broadcast of a burst, never two in flight, and one more after a fetch during which others were asked for, so the last answer is always the newest. An answer for another race than the page's (a navigation meanwhile) is dropped. A member's live status comes from the `relay_members` of the team rows. The runner's own changes replace the race with the answer of the REST call (`onChanged`), then ask for one more fetch: the server broadcasts before it answers, so that answer can be older than what a broadcast already brought. `onChanged` also says whether the viewer had no seat at the click (read before the request, since the page may know them as a participant by the time the answer comes): the page then reconnects its socket as a participant, as after a plain join. `joinRace`, `acceptInvite` and `addParticipant` take an optional team choice (`{relay_team_id}` or `{create_team: true}`): the invite page and the organizer's add-participant search show a select of the teams with a free slot plus "New team" (`teamChoiceOptions`; an invite page offers it only while runners may create teams). The five team routes are `createRelayTeam`, `updateRelayTeam`, `deleteRelayTeam`, `joinRelayTeam` and `moveRelayParticipant` in `web/src/lib/api.ts`.
 
 Live leaderboard (`Leaderboard.svelte`, race page and results): a relay race's rows are its teams (`relay_members` set), through the same component and the same store as a solo race, whose rows render as before. A team row shows the team name in place of the runner's (a button, not a profile link) with the connection dot of the holder, the zone fraction, time, gap and deaths. The second line is `relayHolderLine`: "<holder>, <zone>" (the zone cut like any row's, its full name in the tooltip, dropped while run details are hidden), "<holder> offline" when the holder has no mod connection, "Baton free" when a playing team's row names no holder: the holder abandoned and nobody has taken the baton, or the baton is free under a nominal holder (a take nobody acknowledged, a handoff to a runner who had just disconnected), where the server sends no `relay_holder` since nobody plays. A team shows its members by default; the chevron and the team name fold them and unfold them again (a click elsewhere on the row still selects it for the comparison): each with `relayMemberLabel` and "zones/cap" as the server sends them (`relay_members[].zones`, `relay_cap`). States: "playing" (the row's `relay_holder_id`), "waiting", "ready" (before the start), "finished", "out" (abandoned or disqualified, whatever the team does); the holder and a waiting member add ", offline" when `online` is false. A member links to their profile when the REST race knows them (`memberUsers`), else shows the name. The folded set is a `SvelteSet` of row ids inside the component, so a team the viewer folded stays folded through row replacement and re-ordering. `reuseIfUnchanged` compares deeply, so an unchanged team keeps its row object although `relay_members` is a fresh array in each message, and a holder change or a member's count change yields a new one. The rules card of a relay race starts with `relayRuleLine` ("Relay: 30 zones, teams of 3, 11 zones max per runner on a full team (higher on a smaller one)."; a team's member list shows its own live cap, which is higher for a team with fewer members and moves when a save is validated or after an abandon). A member's profile link opens in a new tab and does not select the row. The OBS leaderboard overlay (`LeaderboardOverlay`, its own component) is unchanged: a team row reads as any row through the same data, with the team name (the row's display name) and the team's fraction, time and gap, and no holder line or member list. What the staff know per runner shows on the row of the runner's team (`byLiveRow` in `web/src/lib/relay.ts`): the "Flagged" chip of a cheat detection, and the reason of a disqualification in the DQ label's tooltip. The "Cheat detections" panel lists runners, so on a relay race the page feeds it the members of the team rows (`relayRunnerRows`), each with their own name and status. The race info panel offers none of the options a relay race excludes (late join, deathless, race items).
 
@@ -886,7 +927,7 @@ Nothing is locked in setup, the first runner included: the locks come only with 
 
 Every relay flag write (the two locks, the warp flags, the token of "The save token") waits until the player is loaded on the race save (position readable, no wrong save by the IGT or by the token) and `SETTLE` (2.5 s) has passed since the last loading exit: a flag written during a loading screen can be missed by the seed's events. The two locks are written in one batch: a frame that writes one of them again writes the other (`relay_asserted` covers both; every loading exit clears it). A write the shell cannot make (the flag's category not found, the flag manager not reachable) is logged by the shell, `[RACE] Game flag not written` with `flag_id` and `value`, once per failed write (at warn level while the player is loaded, which is when relay flags are written; at debug level otherwise, where the death marker flags of a message fail by the dozen at the title screen). The machine changes nothing then: it believes the value it asked for until the next loading exit asserts it again, and nothing is read back. Each lock logs its changes, `[RELAY] Lock raised` or `[RELAY] Lock lowered`, `[RELAY] Travel lock raised` or `[RELAY] Travel lock lowered`, with a `reason`: `waiting`, `cap` or `take` for a raise; `holder`, `relay over`, `race not running`, `relay not started` or `take` for a lower.
 
-A waiting runner whose locks are raised and asserted and who is away from the Roundtable Hold (map `m11_10_00_00`, `ROUNDTABLE_MAP_ID`, read with the position the shell already reads every frame) is sent there once the gate window is over: 5 s since the lock was raised, or a loading exit since. This is how every waiting runner gets there: a New Game starts at the Chapel, so at the race start the waiting runners are warped from the Chapel during the countdown, while the first holder stays where it is. A New Game made after the start (its first report still under the fresh-save gate's 60 s) is locked and sent back the same way once it loads, which leaves its gates reacting for about `SETTLE` (2.5 s) after it gains control: the locks wait for it like every relay write (below). That is accepted. What it does through a gate in that time reaches nothing: the server records no progress from a runner who does not hold the baton (`_listened` in `websocket/race/relay_mod.py`), the mod drops it at a take ("Taking the baton"), and its warp to the Roundtable Hold is raised about 7.5 s after it gains control (the settle, then the gate window; about 2.5 s when this process had raised the lock before that load), the warp's load coming on top. While a waiting runner is loaded away from the Roundtable Hold and its return is still to come (not given up, no take in progress, the save not judged wrong: a wrong save gets no write and no warp), the waiting banner's line reads "Returning to the Roundtable Hold..." ("Overlay"). The warp raises `roundtable_warp_flag`; a raise that starts no load is lowered after 5 s and raised again, up to 3 raises, then the status line shows "Warp to the Roundtable Hold failed", the flag is lowered, and the warp is not tried again until the next loading exit. A warp ends on any frame where the player is not loaded after a raise, and as soon as the map reads the Roundtable Hold; the warp flag is never written on a frame inside `SETTLE`. A load that one of these warps started and that ends away from the Roundtable Hold counts as a landing (no other load does: a new character's first load at the Chapel, a respawn after a death outside a warp): after 2 landings in one locked stretch the return is given up for good (same status line, the landing map logged at warn level), and readiness stays false; a loading exit does not reset the count, reaching the Roundtable Hold or the lock going down does. A relaunch of the game resets the landing count (it lives in the process), which is how a runner stranded by a given-up return is freed. A dead runner (HP 0) is not warped; since the seed's Roundtable warp sets no respawn point, a runner who dies at the Roundtable Hold respawns at the grace they rested at last and is sent back. HP is read only while a return may start (no warp running, not given up, past the gate window), a take waits for a frame or a loot entry may be given ("Boss loot" under "Mod"), and only on a loaded frame. A take received and not started yet, or put back by a load that cut its apply ("Taking the baton"), is sent back like a waiting runner. A warp still running is dropped, its flag lowered if it is still on, when the role turns `holder` (a take started included) or the relay stops being live. Log lines: `[RELAY] Warp to the Roundtable` (each raise), `[RELAY] Warp failed` (its raises spent; warn level), `[RELAY] Warp to the Roundtable landed elsewhere` (`map`, as `mWW_XX_YY_DD` in decimal, and `landings`; warn level).
+A waiting runner whose locks are raised and asserted and who is away from the Roundtable Hold (map `m11_10_00_00`, `ROUNDTABLE_MAP_ID`, read with the position the shell already reads every frame) is sent there once the gate window is over: 5 s since the lock was raised, or a loading exit since. This is how every waiting runner gets there: a New Game starts at the Chapel, so at the race start the waiting runners are warped from the Chapel during the countdown, while the first holder stays where it is. A New Game made after the start (its first report still under the fresh-save gate's 60 s) is locked and sent back the same way once it loads, which leaves its gates reacting for about `SETTLE` (2.5 s) after it gains control: the locks wait for it like every relay write (below). That is accepted. What it does through a gate in that time reaches nothing: the server records no progress from a runner who does not hold the baton (`_listened` in `websocket/race/relay_mod.py`), the mod drops it at a take ("Taking the baton"), and its warp to the Roundtable Hold is raised about 7.5 s after it gains control (the settle, then the gate window; about 2.5 s when this process had raised the lock before that load), the warp's load coming on top. While a waiting runner is loaded away from the Roundtable Hold and its return is still to come (not given up, no take in progress, the save not judged wrong: a wrong save gets no write and no warp), the waiting banner's line reads "Returning to the Roundtable Hold..." ("Overlay"). The warp raises `roundtable_warp_flag`; a raise that starts no load is lowered after 5 s and raised again, up to 3 raises, then the status line shows "Warp to the Roundtable Hold failed", the flag is lowered, and the warp is not tried again until the next loading exit. A warp ends on any frame where the player is not loaded after a raise, and as soon as the map reads the Roundtable Hold; the warp flag is never written on a frame inside `SETTLE`. A load that one of these warps started and that ends away from the Roundtable Hold counts as a landing (no other load does: a new character's first load at the Chapel, a respawn after a death outside a warp): after 2 landings in one locked stretch the return is given up for good (same status line, the landing map logged at warn level), and readiness stays false; a loading exit does not reset the count, reaching the Roundtable Hold or the lock going down does. A relaunch of the game resets the landing count (it lives in the process), which is how a runner stranded by a given-up return is freed; so does a new start of the race (a re-run after a reset: a runner who sat on the title screen through the reset had no frame to lower the lock, and their new character would stay locked at the Chapel). A dead runner (HP 0) is not warped; since the seed's Roundtable warp sets no respawn point, a runner who dies at the Roundtable Hold respawns at the grace they rested at last and is sent back. HP is read only while a return may start (no warp running, not given up, past the gate window), a take waits for a frame or a loot entry may be given ("Boss loot" under "Mod"), and only on a loaded frame. A take received and not started yet, or put back by a load that cut its apply ("Taking the baton"), is sent back like a waiting runner. A warp still running is dropped, its flag lowered if it is still on, when the role turns `holder` (a take started included) or the relay stops being live. Log lines: `[RELAY] Warp to the Roundtable` (each raise), `[RELAY] Warp failed` (its raises spent; warn level), `[RELAY] Warp to the Roundtable landed elsewhere` (`map`, as `mWW_XX_YY_DD` in decimal, and `landings`; warn level).
 
 The end of a relay: when the team finishes, the seed's RUN COMPLETE banner plays for every member still in, not only for the runner who killed the final boss (the seed's event waits on the seed's `finish_event` flag, waits 4 s, plays the jingle, shows the banner and raises its own one-shot flag, so it never plays twice). The mod writes `finish_event` ON into each such member's save (`relay_finish_banner_asked`): once per race start (`RaceStart` resets it: a reset race starts on a New Game whose seed flag is off), as soon as the team status reads `finished`, the member is not out itself, the seed has a `finish_event` and the write gates above hold (loaded, `SETTLE` since the last loading exit; the IGT guard does not decide it: it takes another character loaded from the menu for a reload of the race save, so the token alone does). The judge no longer reads the token once the relay is over, so the write asks its own read, on settled frames and only while it is pending (`relay_finish_wanted`): it goes only into a save whose token flags read the member's token (`relay.token`, which the server keeps sending); a frame without a read waits, a relay info without a token means no write, and another character's save, or a read that does not come, is asked again every 500 ms (`UNREADABLE_RETRY`) until the member loads its own. A member whose game is not loaded gets it at its next settled frame. The flag joins `triggered_flags`, so the flag poll never takes the write for an arrival (no depth, no LiveSplit split, no `event_flag` sent); the poll never lowers a `finish_event` flag either, which the seed's event needs to see. A save reload flushes `triggered_flags` (`docs/EVENT_FLAG_TRACKING.md`, "`finish_event` is one-shot"), and the poll then meets the flag again: it is `am_i_finished`, the team's row reading finished, that keeps it from being sent, kept for later or recorded as an arrival. The finisher's flag is already in `triggered_flags`, so it gets no second write. A member who left the team before the finish, or a race that ends with the team still playing, gets nothing. Log line: `[RELAY] Run complete banner asked` (`flag`).
 
@@ -1123,7 +1164,7 @@ A waiting runner. Holding the key 1 s sends `relay_take_request`, only when all 
 
 One request at a time. After a handoff or take request nothing more is sent, and the menu does not open, until the server answers (`relay_release` for a handoff, `relay_take` for a take, or `relay_refused`) or the runner's role changes or its relay ends, or `REQUEST_TIMEOUT` (10 s) passes; a socket drop forgets it. A `relay_refused { code, message }` shows `message` in the status line (3 s, open menu or not) and frees the key; the mod logs `code` and branches on none.
 
-The key counts only while the overlay draws. Hidden with the overlay toggle, or after the overlay's render failed, a press does nothing, and a press begun then never counts, not even once the overlay is back, until the key is released: the menu and the hold are drawn by the overlay, and a request sent blind would leave with nothing on screen. The rule is the one of a press made while the game is not the foreground window (`key_level` in `mod/src/core/relay_menu.rs`, fed by `Hotkey::read_level`).
+The key counts only while the overlay draws. Hidden with the overlay toggle, or after the overlay's render failed, a press does nothing, and a press begun then never counts, not even once the overlay is back, until the key is released: the menu and the hold are drawn by the overlay, and a request sent blind would leave with nothing on screen. The rule is the one of a press made while the game is not the foreground window (`key_level` in `mod/src/core/relay_menu.rs`, fed by `Hotkey::read_level`). The first press dropped for the foreground window is logged, once per process (`[RELAY] Key ignored: the game is not the foreground window`): on a setup where the game takes keys without owning the foreground window the key never counts, and that line is the only trace.
 
 Per frame, the key costs two timers and a few comparisons; the row strings are built on receipt and cached.
 
@@ -1160,7 +1201,7 @@ One block at a time hangs top centre, in a full-screen click-through window (the
 - Leaderboard (`render_participant_row`): after a team's name, its holder in `text_disabled`, on the body face like the name. The holders start in one column, two spaces after the widest team name of the rows shown (`format::holder_column`). When a row cannot hold both, the team names are cut to 55% of the names' area (`TEAM_NAME_SHARE`), or to what the widest holder leaves when that is more, and the holders to the rest. Both names are measured and cut when the leaderboard cache is refreshed (`refresh_leaderboard_cache`), never per frame. While no row shown names a holder (setup), the rows read as on any race.
 - A waiting runner's panel: the zone is the one the server names, the IGT and the deaths are the team row's.
 
-Every text from the server is cut to the layout's `text_max_width` with `truncate_to_width`, and the cut and its measured width are kept (`CutCache` in `ui.rs`, keyed on the text, the width limit and the pixel size): a frame in between compares strings and allocates nothing. The banner faces carry the ellipsis for that.
+Every text from the server is cut to the layout's `text_max_width` with `truncate_to_width`, and the cut and its measured width are kept (`CutCache` in `ui.rs`, keyed on the text, the width limit and the pixel size): a frame in between compares strings and allocates nothing. That holds for the transient banners too ("BOSS DEFEATED", "YOU HAVE THE BATON"), which draw through the race item banner: with no icon its layout takes the relay block's limit for its line and its detail (`BannerLayout.text_max_width`, infinite for a race item's banner, whose texts are never cut). The banner faces carry the ellipsis for that.
 
 Which block is on screen: the waiting banner and the item banner hang from the same band, and the fullscreen countdown's ring crosses it, so the waiting banner shows only with no menu open, no item banner and no countdown (`relay_wait_visible`), and, the giver's "BATON PASSED" banner aside (it may show over a load), only on a loaded character (`position_readable`): never on the title screen or a loading screen, where nothing can be taken and the block would cover the game's menu (the returning line of a waiting runner sent back from the world shows once it is loaded away from the Roundtable Hold, and goes with the warp's loading screen); the open menu shows over an item banner and yields to the countdown (`relay_menu_visible`). `gap_uses_local_igt` says when a leaderboard gap takes the runner's local IGT: its own row, playing, and on a relay race only the live holder (a waiting runner's own IGT is not its team's), and `am_i_abandoned` reads a relay member out while its team plays on as out.
 
@@ -1272,6 +1313,7 @@ Known limits, accepted when they were recorded and each visible in the checklist
 - The overlay's faces hold Basic Latin and Latin-1 only: a name or a race name in another script reads "?" (E11, 2026-11-27, a Korean display name), on every race.
 - Once the relay is over for a member, the mod still writes into another character of theirs whose IGT is below the race character's, which the IGT guard takes for the race save reloaded ("Back from another character once the relay is over"): it lowers the locks there (G8, 2026-11-30) and clears the zone flags its flag poll catches. Harmless, and the same holds on any race.
 - Before a member's save is validated, the mod has no token to tell the race save from another: a waiting runner who loads an old character by mistake (the wrong slot at the start) gets the locks raised in it and is sent to the Roundtable Hold with it, although the server refuses it (`fresh_save_required`). That character stays locked, in a save of another seed, and nothing lowers the locks there outside this race: loaded again once the member's own save is validated it reads as a wrong save, and after the relay it holds no token to prove itself. Decided on 2026-11-26 (the mod writes its locks into a character the server rejected as stale) and kept on 2026-11-30; the locks only mean something under a seed built with the relay plugin.
+- The mod knows the lock flags from the server alone (`RelayInfo.flags`), so nothing lowers them without the race: a save left locked (a waiting runner who closed the game) is freed by loading it again with this race's pack while the mod is connected to the race, which a finished race still allows. Once the race is deleted, for a runner who can no longer authenticate to it (banned since), or with the pack launched offline or on another race's config, that save keeps its gates inert and its fast travel refused from the Roundtable Hold and the Chapel, and only a flag editor frees it. A new character is not concerned.
 - LiveSplit on a relay race is not addressed ("Roles").
 
 Open points for the project owner, decisions rather than defects of the build, each left as it is today:

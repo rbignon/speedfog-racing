@@ -1,6 +1,6 @@
 # Item Spawner
 
-How the racing mod injects gem (Ash of War) items into the player's inventory at runtime, and how it avoids re-spawning the same items on reconnect, save reload, or game restart. The same injection gives race item goods, with their own guard (see [Race Item Goods](#race-item-goods)), and the items a relay take hands over, on the main loop as the race goods are, its guard being the inventory read when the take is applied (see "Game access" in `RELAY.md`).
+How the racing mod injects gem (Ash of War) items into the player's inventory at runtime, and how it avoids re-spawning the same items on reconnect, save reload, or game restart. The same injection gives race item goods, with their own guard (see [Race Item Goods](#race-item-goods)), and, on a relay race, the items of the bosses a teammate killed, on the main loop as the race goods are: a take hands over no item, the boss loot does, each entry guarded by a received flag in the save (see "Boss loot" under "Mod" and "Game access" in `RELAY.md`).
 
 ## Why a Runtime Spawner
 
@@ -58,7 +58,7 @@ struct SpawnRequest {
 }
 ```
 
-The signature is `extern "system" fn(*const c_void, *mut SpawnRequest, *mut u32, u32)`. `item_spawner::inject_one(encoded_id)` is the only call into it: it reads `MapItemMan` and injects a single unit, or returns false without calling when the function's or `MapItemMan`'s address is 0 or `MapItemMan` is null (player not in the game world). After a call it logs the word the function wrote to its output (`func_item_inject called`, with `encoded` and `output`), which nothing reads: a called function counts as an injection, and the log lets an in-game check tell what a given item and a refused one write there. The gem path calls it `qty` times, once per unit (the function may not respect `request.qty` reliably, single-unit calls match how the practice tool drives it).
+The signature is `extern "system" fn(*const c_void, *mut SpawnRequest, *mut u32, u32)`. `item_spawner::inject_one(encoded_id, gem)` is the only call into it: it reads `MapItemMan` and injects a single unit (`gem` is the ash of war mounted on a weapon given, its `EquipParamGem` row id written in the request's `gem` field, -1 for none; only the relay's boss loot passes one), or returns false without calling when the function's or `MapItemMan`'s address is 0 or `MapItemMan` is null (player not in the game world). After a call it logs the word the function wrote to its output (`func_item_inject called`, with `encoded` and `output`), which nothing reads: a called function counts as an injection, and the log lets an in-game check tell what a given item and a refused one write there. The gem path calls it `qty` times, once per unit (the function may not respect `request.qty` reliably, single-unit calls match how the practice tool drives it).
 
 ## Three-Layer Re-Spawn Prevention
 

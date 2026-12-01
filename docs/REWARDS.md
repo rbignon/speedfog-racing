@@ -334,8 +334,8 @@ When the user has a real phantom skin equipped, the profile avatar slot is repla
 
 1. Grant `early_adopter` badge, `pioneer` template, and `emerald-aura` phantom skin to every user with `created_at < 2026-04-01`.
 2. Grant `archon` template to every user with `role == admin`. Future admin promotions are not auto-granted: an operator manually issues the template via `POST /api/admin/users/{id}/templates`. This is intentional, the case is rare.
-3. Grant `veteran` badge, `weathered` template, and `crimson-aura` phantom skin to every user whose count of FINISHED participations is at least `VETERAN_RACE_THRESHOLD`.
-4. Grant `frog` badge and `speedfrog` template to every user with at least one FINISHED participation.
+3. Grant `veteran` badge, `weathered` template, and `crimson-aura` phantom skin to every user whose count of FINISHED participations is at least `VETERAN_RACE_THRESHOLD`. Relay races are left out, as in the live check (`check_finish_reward_milestones`): a relay finish is the team's.
+4. Grant `frog` badge and `speedfrog` template to every user with at least one such participation.
 5. Grant `molten-aura` phantom skin to every user whose `daily_best_streak` is at least `DAILY_STREAK_REWARD_THRESHOLD`.
 
 The victory rewards are forward-only: no backfill step grants `silver-aura` (race win), `cyan-aura` + `dawnrunner` (daily win), or `gold-aura` + `daily_crown` + `weekly_daily_champion` (weekly champion) retroactively. The next live win or rollup after rollout seeds each player's holder state; historical wins are not replayed.
