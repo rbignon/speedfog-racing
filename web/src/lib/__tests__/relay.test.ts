@@ -1,9 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RelayTeam } from "$lib/api";
 import type { RelayMember, WsParticipant } from "$lib/websocket";
 import {
   byLiveRow,
+  coalesced,
   isValidRelayTeamSize,
   needsRaceRefetch,
   ownLiveRow,
@@ -286,16 +287,124 @@ describe("ownLiveRow", () => {
   ];
 
   it("finds the team listing the participant", () => {
-    expect(ownLiveRow(rows, "p3", "bob")?.id).toBe("team-b");
+    expect(ownLiveRow(rows, "p3", "bob", true)?.id).toBe("team-b");
   });
 
   it("is null for a viewer no team lists, and a team with no members matches nobody", () => {
-    expect(ownLiveRow(rows, "p9", "bob")).toBeNull();
+    expect(ownLiveRow(rows, "p9", "bob", true)).toBeNull();
   });
 
-  it("falls back to the username on a solo race", () => {
-    const solo = [row("s1", "alice", null), row("s2", "bob", null)];
-    expect(ownLiveRow(solo, "p2", "bob")?.id).toBe("s2");
+  it("goes by the username on a solo race, without a pass over the rows for a team", () => {
+    // Every live message recomputes it on the race page: a solo race, a
+    // daily's 90 rows included, must not pay a search that cannot match.
+    let reads = 0;
+    const solo = ["alice", "bob"].map((username, i) => ({
+      id: `s${i + 1}`,
+      twitch_username: username,
+      status: "playing",
+      get relay_members() {
+        reads += 1;
+        return null;
+      },
+    }));
+    expect(ownLiveRow(solo, "p2", "bob", false)?.id).toBe("s2");
+    expect(reads).toBe(0);
+  });
+});
+
+describe("coalesced", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** A run the test ends by hand, like a request in flight. */
+  function slowRun() {
+    const ends: (() => void)[] = [];
+    const run = vi.fn(() => new Promise<void>((end) => ends.push(end)));
+    const end = async () => {
+      ends.shift()?.();
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    return { run, end };
+  }
+
+  it("answers a burst of requests with one run, a delay after the first", async () => {
+    const { run } = slowRun();
+    const job = coalesced(run, 250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(200);
+    job.request();
+    job.request();
+    expect(run).not.toHaveBeenCalled();
+    // The delay is not pushed back: a steady stream cannot starve the run.
+    await vi.advanceTimersByTimeAsync(50);
+    expect(run).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  it("never has two runs in flight: requests during one get a single run after it", async () => {
+    const { run, end } = slowRun();
+    const job = coalesced(run, 250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(run).toHaveBeenCalledTimes(1); // still in flight
+
+    await end();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(run).toHaveBeenCalledTimes(2); // what changed during the first
+    await end();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on after a run that failed", async () => {
+    const run = vi
+      .fn<() => Promise<void>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue();
+    const job = coalesced(run, 250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("goes on after a run that threw before it returned a promise", async () => {
+    const run = vi
+      .fn<() => Promise<void>>()
+      .mockImplementationOnce(() => {
+        throw new Error("no promise");
+      })
+      .mockResolvedValue();
+    const job = coalesced(run, 250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  it("runs nothing once cancelled, a run owed after the one in flight included", async () => {
+    const { run, end } = slowRun();
+    const job = coalesced(run, 250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    job.request();
+    await vi.advanceTimersByTimeAsync(250); // owed after the run in flight
+    job.request();
+    job.cancel();
+    await end();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(run).toHaveBeenCalledTimes(1);
+    // Not for good: the next request counts again.
+    job.request();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(run).toHaveBeenCalledTimes(2);
   });
 });
 

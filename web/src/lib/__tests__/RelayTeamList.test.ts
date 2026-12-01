@@ -81,7 +81,7 @@ function renderList(
   } = {},
 ) {
   const onChanged = vi.fn();
-  render(RelayTeamList, {
+  const { rerender } = render(RelayTeamList, {
     props: {
       raceId: "race1",
       organizerUserId: "u-org",
@@ -99,7 +99,7 @@ function renderList(
       onRemove: vi.fn(),
     },
   });
-  return { onChanged };
+  return { onChanged, rerender };
 }
 
 beforeEach(() => vi.clearAllMocks());
@@ -140,7 +140,9 @@ describe("RelayTeamList", () => {
     const { onChanged } = renderList({ viewer: { participantId: "alice" } });
     // The first team with a free slot that is not the viewer's is Blue.
     await fireEvent.click(screen.getAllByText("Move to this team")[0]);
-    await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith(moved));
+    await vi.waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(moved, false),
+    );
     expect(joinRelayTeam).toHaveBeenCalledWith("race1", "t2");
   });
 
@@ -150,7 +152,31 @@ describe("RelayTeamList", () => {
     vi.mocked(fetchRace).mockResolvedValue(fresh);
     const { onChanged } = renderList({ viewer: { participantId: "alice" } });
     await fireEvent.click(screen.getAllByText("Move to this team")[0]);
-    await vi.waitFor(() => expect(onChanged).toHaveBeenCalledWith(fresh));
+    await vi.waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(fresh, false),
+    );
     expect(screen.getByText("Team is full")).toBeTruthy();
+  });
+
+  it("says the viewer was a visitor at the click, whatever the page learnt since", async () => {
+    // The server broadcasts a join before it answers it: the page may have
+    // re-fetched the race, and know the viewer as a participant, by the time
+    // the answer comes. The page still has to reconnect its socket.
+    const joined = { id: "race1" } as never;
+    let answer!: (race: never) => void;
+    vi.mocked(joinRelayTeam).mockReturnValue(
+      new Promise((resolve) => (answer = resolve)),
+    );
+    const { onChanged, rerender } = renderList();
+    await fireEvent.click(screen.getAllByText("+ Join this team")[0]);
+
+    await rerender({
+      viewer: { participantId: "dave", isOrganizer: false, canRegister: true },
+    });
+    answer(joined);
+
+    await vi.waitFor(() =>
+      expect(onChanged).toHaveBeenCalledWith(joined, true),
+    );
   });
 });

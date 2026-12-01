@@ -145,15 +145,19 @@ interface LiveRow {
 }
 
 /** The viewer's own live row: on a relay race the row of the team listing
- * their participant id, else the row with their username (a solo race). */
+ * their participant id, else the row with their username (a solo race, whose
+ * rows are not searched for a team: every live message recomputes this). */
 export function ownLiveRow<R extends LiveRow>(
   rows: R[],
   participantId: string,
   username: string,
+  isRelay: boolean,
 ): R | null {
-  const team = rows.find((r) =>
-    r.relay_members?.some((m) => m.participant_id === participantId),
-  );
+  const team = isRelay
+    ? rows.find((r) =>
+        r.relay_members?.some((m) => m.participant_id === participantId),
+      )
+    : undefined;
   return team ?? rows.find((r) => r.twitch_username === username) ?? null;
 }
 
@@ -232,6 +236,51 @@ export function needsRaceRefetch(input: {
   );
   const rest = new Set(restIds);
   return liveIds.size !== rest.size || [...liveIds].some((id) => !rest.has(id));
+}
+
+/** Folds a stream of requests into few runs of `run`: one `delayMs` after the
+ * first request of a burst (the delay is never pushed back, so a steady
+ * stream cannot starve it), and never two at once: requests made while a run
+ * is in flight get one more run after it. `run` reports its own failures.
+ * `cancel` drops what is owed; a run in flight ends on its own. */
+export function coalesced(
+  run: () => Promise<unknown>,
+  delayMs: number,
+): { request: () => void; cancel: () => void } {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let owed = false;
+
+  function request() {
+    if (timer === null) timer = setTimeout(fire, delayMs);
+  }
+
+  function fire() {
+    timer = null;
+    if (running) {
+      owed = true;
+      return;
+    }
+    running = true;
+    // Inside a promise: a run that throws outright ends like one that rejects.
+    new Promise((resolve) => resolve(run()))
+      .catch(() => {})
+      .finally(() => {
+        running = false;
+        if (owed) {
+          owed = false;
+          request();
+        }
+      });
+  }
+
+  function cancel() {
+    if (timer !== null) clearTimeout(timer);
+    timer = null;
+    owed = false;
+  }
+
+  return { request, cancel };
 }
 
 /** The second line of a playing team's row: "<holder>, <zone>" ("<holder>"

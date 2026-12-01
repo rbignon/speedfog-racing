@@ -35,7 +35,9 @@
       /** May take a seat on a team (logged in, not a caster, not locked out). */
       canRegister: boolean;
     };
-    onChanged: (race: RaceDetail) => void;
+    /** The race after an action of the viewer, and whether they had no seat
+     * when they clicked: the page then reconnects its socket as a participant. */
+    onChanged: (race: RaceDetail, wasVisitor: boolean) => void;
     onRemove: (participantId: string, username: string) => void;
   }
 
@@ -79,14 +81,17 @@
   ): Promise<boolean> {
     busy = true;
     error = null;
+    // Read at the click: the server broadcasts a join before it answers it,
+    // so the page may know the viewer as a participant before the answer.
+    const wasVisitor = viewer.participantId === null;
     try {
       const race = await action();
-      if (race) onChanged(race);
+      if (race) onChanged(race, wasVisitor);
       return true;
     } catch (e) {
       error = e instanceof Error ? e.message : "Something went wrong";
       try {
-        onChanged(await fetchRace(raceId));
+        onChanged(await fetchRace(raceId), wasVisitor);
       } catch {
         // The refusal message stays; the next broadcast refreshes the list.
       }

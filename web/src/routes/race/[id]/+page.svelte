@@ -20,6 +20,7 @@
   import RelayTeamList from "$lib/components/RelayTeamList.svelte";
   import {
     byLiveRow,
+    coalesced,
     needsRaceRefetch,
     ownLiveRow,
     ownRunStatus,
@@ -361,6 +362,8 @@
 
     return () => {
       raceStore.disconnect();
+      // Whatever was owed concerned the race being left.
+      raceRefetch.cancel();
     };
   });
 
@@ -368,9 +371,19 @@
   // (e.g., someone joins/leaves while we're viewing the setup page).
   // On a relay race in setup the rows are teams, not runners: every team
   // change (a join, a move, a rename, a ready-up) makes the server broadcast
-  // them, so each replacement re-fetches the REST race, which holds the team
-  // list. The newest answer wins when two fetches overlap.
-  let refetchSeq = 0;
+  // them, so each replacement asks for the REST race, which holds the team
+  // list. One change is several broadcasts and every viewer's page hears
+  // them: the requests are folded (`coalesced`), one fetch at a time, so the
+  // last answer is always the newest.
+  const raceRefetch = coalesced(async () => {
+    try {
+      const race = await fetchRace(data.race.id);
+      // Another race since (a navigation): its own data replaced this one.
+      if (race.id === data.race.id) initialRace = race;
+    } catch (e) {
+      console.error("Failed to refresh the race:", e);
+    }
+  }, 250);
   $effect(() => {
     const rows = raceStore.participants;
     const need = untrack(() =>
@@ -382,14 +395,7 @@
         restIds: initialRace.participants.map((p) => p.id),
       }),
     );
-    if (!need) return;
-    const seq = ++refetchSeq;
-    const raceId = untrack(() => initialRace.id);
-    fetchRace(raceId)
-      .then((r) => {
-        if (seq === refetchSeq) initialRace = r;
-      })
-      .catch((e) => console.error("Failed to refresh the race:", e));
+    if (need) raceRefetch.request();
   });
 
   // Wall-clock elapsed timer based on server's started_at timestamp.
@@ -521,6 +527,7 @@
       raceStore.participants,
       myParticipant.id,
       myParticipant.user.twitch_username,
+      isRelay,
     );
   });
 
@@ -902,13 +909,16 @@
   let relayListEl = $state<HTMLElement | undefined>();
 
   // A team change by the viewer: the race they get back replaces the REST
-  // one. A visitor who just took a seat reconnects, as after a plain join,
-  // so the socket knows them as a participant.
-  function handleTeamsChanged(race: RaceDetail) {
-    const wasParticipant = !!myParticipant;
+  // one. That answer can be older than what a broadcast already brought (the
+  // server broadcasts before it answers), so one more fetch is asked for: the
+  // list never stays on a stale answer. A visitor who just took a seat
+  // reconnects, as after a plain join, so the socket knows them as a
+  // participant (`wasVisitor` is read at the click, see RelayTeamList).
+  function handleTeamsChanged(race: RaceDetail, wasVisitor: boolean) {
     initialRace = race;
+    raceRefetch.request();
     if (
-      !wasParticipant &&
+      wasVisitor &&
       race.participants.some((p) => p.user.id === auth.user?.id)
     ) {
       raceStore.reconnect();
