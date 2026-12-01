@@ -12,6 +12,7 @@ from generate_pool import (
     add_dll_to_config,
     deep_merge,
     process_seed,
+    relay_warnings,
     resolve_pool_config,
     run_speedfog,
     validate_pool_config,
@@ -353,3 +354,57 @@ class TestRunSpeedfogCommand:
         run_speedfog(tmp_path, tmp_path / "c.toml", tmp_path, tmp_path)
 
         assert "--max-attempts" not in commands[0]
+
+
+class TestRelayWarnings:
+    """What a successful build's log says about its relay block, which the
+    log's deletion would otherwise hide."""
+
+    @staticmethod
+    def _logged(lines: list[str]) -> list[str]:
+        """The lines as the log holds them: speedfog stamps what its tools
+        print with the elapsed time (``format_elapsed_prefix``)."""
+        return [f"[+{37.5 + i:6.1f}s] {line}\n" for i, line in enumerate(lines)]
+
+    def test_a_clean_build_has_none(self):
+        log = self._logged(
+            [
+                "Loading game data...",
+                "relay: Chapel and Roundtable fast travel gated by flag 1050290502",
+                "relay: flag 1050290510 -> stormveil_1a2b (warp to region 10002800)",
+                "relay: 29 connection warp event(s)",
+                "relay: 36 graph warp(s) locked behind flag 1050290500",
+                # Information, not a defect: the game never awards that row.
+                "relay: boss 10000800: ItemLotParam_map[10000] left out, its flag 60110 is"
+                " raised at game start with a starting item, so the game never awards it",
+                "relay: loot of 50 boss(es) written to /tmp/x/relay_loot.json,"
+                " 49 rune SpEffect row(s)",
+                "Done.",
+            ]
+        )
+        assert relay_warnings(log) == []
+
+    def test_what_a_boss_cannot_share_is_kept_without_its_time_stamp(self):
+        incomplete = [
+            "relay: boss 10000800 is not in the boss loot table: its runes only",
+            "relay: boss 11000800: no GameAreaParam row 11000800, no runes",
+            "relay: boss 12000800: ItemLotParam_map[20100] slot 2: item 5 of category 9"
+            " cannot be given, skipped",
+            "relay: pickup flag 510600 is in the loot of both boss 1 and boss 2: it"
+            " cannot tell which of them the game paid",
+            "Warning: relay: no warp found for region(s) 10002800, connection"
+            " 1050294007 left out",
+        ]
+        log = self._logged(["relay: 29 connection warp event(s)", *incomplete, "Done."])
+        assert relay_warnings(log) == incomplete
+
+    def test_a_relay_line_it_does_not_know_is_kept(self):
+        # A line added to the generator since: shown rather than assumed harmless.
+        assert relay_warnings(self._logged(["relay: something new happened"])) == [
+            "relay: something new happened"
+        ]
+
+    def test_a_line_speedfog_prints_itself_carries_no_time_stamp(self):
+        assert relay_warnings(
+            ["relay: boss 1: no GameAreaParam row 1, no runes\n"]
+        ) == ["relay: boss 1: no GameAreaParam row 1, no runes"]

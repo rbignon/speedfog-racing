@@ -82,6 +82,14 @@ class TestCompareGraphs:
         assert errors == ["total_layers: 3 in the database, 4 regenerated"]
         assert warnings == ["plugins.x: missing from the database graph"]
 
+    def test_a_relay_block_the_stored_graph_lacks_is_only_a_warning(self):
+        # The relay plugin, on in every pool since, writes its own top-level
+        # block: a seed generated before it is still the same run.
+        regenerated = _graph(relay={"lock_flag": 1050290500, "loot": {}})
+        errors, warnings = compare_graphs(_graph(), regenerated)
+        assert errors == []
+        assert warnings == ["relay: missing from the database graph"]
+
     def test_plugins_block_missing_on_one_side(self):
         db_graph = _graph()
         del db_graph["plugins"]

@@ -10,7 +10,9 @@ alters the graph makes it fail: the seed then cannot be restored this way.
 
 The ``plugins`` block is compared but never blocks: it mirrors the pool's
 ``[plugin.*]`` tables, which are switched on and off over time, while the rest
-of the graph is the run itself. Its differences are printed as warnings.
+of the graph is the run itself. Neither does the ``relay`` block, which the
+relay plugin writes on its own (its flags, the boss loot table). Their
+differences are printed as warnings.
 
 Usage (from server/, which holds the database settings):
     cd server && uv run python ../tools/regenerate_seed.py <seed-number> \\
@@ -42,8 +44,9 @@ from generate_pool import (
     run_speedfog,
 )
 
-# Top-level graph keys whose differences are reported but do not fail the run.
-WARN_ONLY_KEYS = ("plugins",)
+# Top-level graph keys whose differences are reported but do not fail the run:
+# what the pool's plugins write, which is not the run.
+WARN_ONLY_KEYS = ("plugins", "relay")
 MAX_PRINTED_DIFFERENCES = 20
 
 

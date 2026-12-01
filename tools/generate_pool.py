@@ -31,6 +31,7 @@ import time
 import tomllib
 import uuid
 import zipfile
+from collections.abc import Iterable
 from concurrent.futures import (
     ThreadPoolExecutor,
     as_completed,
@@ -147,6 +148,45 @@ class SeedResult(NamedTuple):
     slug: str
     ok: bool
     duration: float  # seconds
+    # Lines of the build's log about its relay block (``relay_warnings``).
+    relay_warnings: int = 0
+
+
+# The lines the relay plugin prints on a build with nothing to report
+# (speedfog's docs/plugins/relay.md lists them): its count and "flag -> zone"
+# lines, and a lot row left out because its flag is up from the start.
+_RELAY_INFO_LINE = re.compile(
+    r"relay: (?:"
+    r"Chapel and Roundtable fast travel gated by flag \d+"
+    r"|flag \d+ -> .*"
+    r"|\d+ connection warp event\(s\)"
+    r"|\d+ graph warp\(s\) locked behind flag \d+"
+    r"|loot of \d+ boss\(es\) written to .*"
+    r"|boss \d+: .* left out, its flag \d+ is raised at game start .*"
+    r")"
+)
+
+
+# What speedfog stamps on each line its tools print: the elapsed time
+# (``format_elapsed_prefix`` in speedfog's proc.py), as in "[+  37.5s] ".
+_ELAPSED_PREFIX = re.compile(r"^\[\+ *\d+\.\ds\] ")
+
+
+def relay_warnings(log_lines: Iterable[str]) -> list[str]:
+    """The lines of a build's log that tell of a relay block with something
+    missing (a boss whose loot is incomplete, a pickup flag two bosses share,
+    a connection with no warp): every ``relay:`` line but the plugin's plain
+    report, returned without its time stamp. A line this does not know is
+    kept: shown rather than assumed harmless. The log of a successful seed
+    is deleted with its build, so these are all that is left of it.
+    """
+    kept = []
+    for raw in log_lines:
+        line = _ELAPSED_PREFIX.sub("", raw.rstrip("\r\n"), count=1)
+        text = line.removeprefix("Warning: ")
+        if text.startswith("relay: ") and not _RELAY_INFO_LINE.fullmatch(text):
+            kept.append(line)
+    return kept
 
 
 class PoolSetup(NamedTuple):
@@ -526,7 +566,19 @@ def generate_one_seed(
         if process_seed(seed_dir, output_pool_dir, seed_slug):
             print(f"{prefix} Success: seed_{seed_slug}.zip")
             ok = True
-            return SeedResult(pool_name, seed_slug, True, time.monotonic() - t0)
+            # The log goes with the build's directory: say now what it holds
+            # about the seed's relay block.
+            log_path = temp_path / "generation.log"
+            warnings = relay_warnings(
+                log_path.read_text(encoding="utf-8", errors="replace").splitlines()
+                if log_path.exists()
+                else []
+            )
+            for line in warnings:
+                print(f"{prefix} {line}")
+            return SeedResult(
+                pool_name, seed_slug, True, time.monotonic() - t0, len(warnings)
+            )
         else:
             print(f"{prefix} Failed: post-processing error")
             return SeedResult(pool_name, seed_slug, False, time.monotonic() - t0)
@@ -696,8 +748,16 @@ def main() -> int:
         print("  " + "-" * 38)
         for r in pr:
             status = "OK" if r.ok else "FAILED"
-            print(f"  seed_{r.slug:<14} {status:<10} {_fmt_duration(r.duration):>6}")
+            note = f"  {r.relay_warnings} relay warning(s)" if r.relay_warnings else ""
+            print(
+                f"  seed_{r.slug:<14} {status:<10} {_fmt_duration(r.duration):>6}{note}"
+            )
         print(f"  {succeeded} succeeded, {failed} failed")
+        warned = sum(1 for r in pr if r.relay_warnings)
+        if warned:
+            print(
+                f"  {warned} seed(s) with relay warnings, printed above with each seed"
+            )
         failed_dir = args.output / f"{pool_name}_failed"
         if failed > 0 and failed_dir.exists():
             print(f"  Failed seeds preserved in: {failed_dir}")
