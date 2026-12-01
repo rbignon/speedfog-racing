@@ -214,22 +214,6 @@ async def test_relay_race_is_assigned_a_relay_seed(rl_session, rl_organizer):
         assert seed.id == relay_seed.id
 
 
-async def _pool_user(rl_session, role: UserRole) -> dict[str, str]:
-    """A user of ``role``, as the headers that authenticate them."""
-    async with rl_session() as db:
-        db.add(
-            User(
-                twitch_id=f"pool_{role.value}",
-                twitch_username=f"pool_{role.value}",
-                twitch_display_name=f"Pool {role.value}",
-                api_token=f"pool_{role.value}_token",
-                role=role,
-            )
-        )
-        await db.commit()
-    return {"Authorization": f"Bearer pool_{role.value}_token"}
-
-
 @pytest.mark.asyncio
 async def test_pools_endpoint_counts_relay_seeds(rl_client, rl_session, relay_races_on):
     async with rl_session() as db:
@@ -242,33 +226,11 @@ async def test_pools_endpoint_counts_relay_seeds(rl_client, rl_session, relay_ra
             ]
         )
         await db.commit()
-    admin = await _pool_user(rl_session, UserRole.ADMIN)
 
     async with rl_client as client:
-        resp = await client.get("/api/pools?type=race", headers=admin)
+        resp = await client.get("/api/pools?type=race")
     assert resp.status_code == 200, resp.text
     assert resp.json()["standard"]["relay_available"] == 2
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("role", [None, UserRole.ORGANIZER, UserRole.TRUSTED])
-async def test_pools_offer_no_relay_seed_to_who_may_not_create_a_relay_race(
-    rl_client, rl_session, role, relay_races_on
-):
-    """Relay races are in beta: a visitor and a user who is not an admin are
-    told of no relay seed, as when the setting is off."""
-    async with rl_session() as db:
-        db.add(_seed("a", _relay_graph()))
-        await db.commit()
-    headers = await _pool_user(rl_session, role) if role is not None else {}
-
-    async with rl_client as client:
-        resp = await client.get("/api/pools?type=race", headers=headers)
-    assert resp.status_code == 200, resp.text
-    assert (resp.json()["standard"]["available"], resp.json()["standard"]["relay_available"]) == (
-        1,
-        0,
-    )
 
 
 @pytest.mark.asyncio
@@ -281,10 +243,9 @@ async def test_pools_offer_no_relay_seed_while_relay_races_are_off(
     async with rl_session() as db:
         db.add(_seed("a", _relay_graph()))
         await db.commit()
-    admin = await _pool_user(rl_session, UserRole.ADMIN)
 
     async with rl_client as client:
-        resp = await client.get("/api/pools?type=race", headers=admin)
+        resp = await client.get("/api/pools?type=race")
     assert resp.status_code == 200, resp.text
     assert (resp.json()["standard"]["available"], resp.json()["standard"]["relay_available"]) == (
         1,

@@ -103,7 +103,6 @@ from speedfog_racing.services.race_lifecycle import (
     mark_participant_ready,
 )
 from speedfog_racing.services.relay import (
-    RELAY_CREATOR_ROLE,
     RelayTeamRow,
     leaderboard_entries,
     lock_race_teams,
@@ -384,11 +383,6 @@ async def create_race(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Relay races are not available yet",
-        )
-    if request.relay_team_size is not None and not user.role.at_least(RELAY_CREATOR_ROLE):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to create relay races",
         )
 
     # Normalize naive datetimes to UTC so the value stored in TIMESTAMPTZ

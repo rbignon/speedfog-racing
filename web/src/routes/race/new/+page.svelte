@@ -31,21 +31,22 @@
     key: RaceFormat;
     label: string;
     tagline: string;
-    isNew?: boolean;
+    // The tag over the tile's corner.
+    badge?: string;
   }[] = [
     { key: "classic", label: "Classic", tagline: "Same seed, no extra rule" },
     {
       key: "items",
       label: "Elden Drift",
       tagline: "Boss kills give items",
-      isNew: true,
+      badge: "New",
     },
     { key: "speedrun", label: "Speedrun", tagline: "Counts on the boards" },
     {
       key: "relay",
       label: "Relay",
       tagline: "Teams pass the baton",
-      isNew: true,
+      badge: "Beta",
     },
   ];
 
@@ -55,10 +56,6 @@
   // theirs.
   let asked = $derived(parseRaceNewParams(page.url.searchParams));
   let setSeed = $derived(asked.seed);
-  // The Relay format is offered to those who may create a relay race only.
-  let formats = $derived(
-    FORMATS.filter((f) => f.key !== "relay" || auth.canCreateRelay),
-  );
 
   let name = $state("");
   let scheduledAt = $state("");
@@ -383,7 +380,7 @@
               role="radiogroup"
               aria-labelledby="format-label"
             >
-              {#each formats as f (f.key)}
+              {#each FORMATS as f (f.key)}
                 <label class="format-tab" class:active={format === f.key}>
                   <input
                     type="radio"
@@ -393,7 +390,7 @@
                     disabled={creating}
                   />
                   <span class="format-name">{f.label}</span>
-                  {#if f.isNew}<span class="format-badge">New</span>{/if}
+                  {#if f.badge}<span class="format-badge">{f.badge}</span>{/if}
                   <span class="format-tagline">{f.tagline}</span>
                 </label>
               {/each}

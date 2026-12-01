@@ -121,14 +121,14 @@ async def test_create_relay_refuses(ro_client, ro_session, organizer, extra, rel
 
 
 async def test_create_relay_puts_a_racing_organizer_in_team_1(
-    ro_client, ro_session, admin, relay_races_on
+    ro_client, ro_session, organizer, relay_races_on
 ):
     async with ro_session() as db:
         await make_relay_seed(db, suffix="create", total_layers=12)
         await db.commit()
     async with ro_client as client:
         created = await client.post(
-            "/api/races", json=_body(organizer_participates=True), headers=_auth(admin)
+            "/api/races", json=_body(organizer_participates=True), headers=_auth(organizer)
         )
         assert created.status_code == 201, created.text
         detail = (await client.get(f"/api/races/{created.json()['id']}")).json()
@@ -142,53 +142,32 @@ async def test_create_relay_puts_a_racing_organizer_in_team_1(
 
 
 async def test_create_relay_without_an_organizer_makes_no_team(
-    ro_client, ro_session, admin, relay_races_on
+    ro_client, ro_session, organizer, relay_races_on
 ):
     async with ro_session() as db:
         await make_relay_seed(db, suffix="noteam")
         await db.commit()
     async with ro_client as client:
-        created = await client.post("/api/races", json=_body(), headers=_auth(admin))
+        created = await client.post("/api/races", json=_body(), headers=_auth(organizer))
         detail = (await client.get(f"/api/races/{created.json()['id']}")).json()
     assert detail["relay_teams"] == []
 
 
 async def test_create_relay_without_a_relay_seed_leaves_no_race(
-    ro_client, ro_session, admin, relay_races_on
+    ro_client, ro_session, organizer, relay_races_on
 ):
     async with ro_client as client:
-        response = await client.post("/api/races", json=_body(), headers=_auth(admin))
+        response = await client.post("/api/races", json=_body(), headers=_auth(organizer))
     assert response.status_code == 400
     assert "No relay seed available" in response.json()["detail"]
     assert await _count_races(ro_session) == 0
-
-
-@pytest.mark.parametrize("role", [UserRole.ORGANIZER, UserRole.TRUSTED])
-async def test_create_relay_is_refused_to_a_user_who_is_not_an_admin(
-    ro_client, ro_session, role, relay_races_on
-):
-    """Relay races are in beta: with the setting on and a relay seed to draw,
-    only an admin opens one. The same user still creates any other race."""
-    user = await _user(ro_session, "beta", role)
-    async with ro_session() as db:
-        await make_relay_seed(db, suffix="beta")
-        await db.commit()
-    async with ro_client as client:
-        relay = await client.post("/api/races", json=_body(), headers=_auth(user))
-        assert await _count_races(ro_session) == 0
-        plain = await client.post(
-            "/api/races", json={"name": "Solo", "pool_name": "standard"}, headers=_auth(user)
-        )
-    assert relay.status_code == 403, relay.text
-    assert plain.status_code == 201, plain.text
 
 
 @pytest.mark.parametrize("role", [UserRole.ORGANIZER, UserRole.ADMIN])
 async def test_create_relay_is_refused_while_relay_races_are_off(
     ro_client, ro_session, role, monkeypatch
 ):
-    """Off for everyone, an admin included; and a user who could not create
-    one anyway is told the same thing, not that a role is missing."""
+    """Off for everyone, an admin included."""
     from speedfog_racing.config import settings
 
     monkeypatch.setattr(settings, "relay_races_enabled", False)

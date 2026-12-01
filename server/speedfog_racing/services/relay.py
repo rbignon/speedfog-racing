@@ -30,7 +30,6 @@ from speedfog_racing.models import (
     RaceStatus,
     RelayTeam,
     Seed,
-    UserRole,
 )
 
 if TYPE_CHECKING:
@@ -43,13 +42,6 @@ RELAY_PLUGIN = "relay"
 RELAY_TEAM_SIZE_MIN = 2
 RELAY_TEAM_SIZE_MAX = 6
 RELAY_TEAM_NAME_MAX = 40
-
-# The lowest role that creates a relay race while the setting is on
-# (``settings.relay_races_enabled``). Relay races are in beta: an admin opens
-# each one, and any user may then join it. The pools report a relay seed to
-# those users only, and the web offers them alone the Relay format
-# (``auth.canCreateRelay``).
-RELAY_CREATOR_ROLE = UserRole.ADMIN
 
 # Seconds an offline holder keeps the baton before a teammate may take it.
 RELAY_OFFLINE_WAIT_S = 60
