@@ -128,7 +128,8 @@ class Settings(BaseSettings):
     min_mod_version: str | None = None
     # Relay races (docs/RELAY.md): off until the shipped mod speaks the relay
     # protocol. While off, creating one is refused and the pools report no
-    # relay seed, which keeps the web's Relay format closed.
+    # relay seed, which keeps the web's Relay format closed. While on, only
+    # RELAY_CREATOR_ROLE (services/relay.py) creates one.
     relay_races_enabled: bool = False
 
     # Set Seed (docs/SPEEDRUN.md). Seeds added (scanned) before this instant

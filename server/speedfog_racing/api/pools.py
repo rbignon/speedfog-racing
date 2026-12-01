@@ -13,6 +13,7 @@ from speedfog_racing.models import User
 from speedfog_racing.schemas import PoolConfig
 from speedfog_racing.services import get_pool_stats
 from speedfog_racing.services import list_pools as list_pool_rows
+from speedfog_racing.services.relay import RELAY_CREATOR_ROLE
 from speedfog_racing.services.seed_service import (
     effective_speedrun_floor,
     get_race_items_counts,
@@ -55,8 +56,12 @@ async def list_pools(
     """
     stats = await get_pool_stats(db)
     race_items_counts = await get_race_items_counts(db)
-    # Relay races off (settings): no relay seed to offer, so no relay format.
-    relay_counts = await get_relay_counts(db) if settings.relay_races_enabled else {}
+    # Relay races off (settings), or a user who may not create one: no relay
+    # seed to offer, so no relay format.
+    offers_relay = (
+        settings.relay_races_enabled and user is not None and user.role.at_least(RELAY_CREATOR_ROLE)
+    )
+    relay_counts = await get_relay_counts(db) if offers_relay else {}
 
     played_counts: dict[str, int] = {}
     if user:

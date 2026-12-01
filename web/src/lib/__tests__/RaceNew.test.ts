@@ -291,6 +291,25 @@ describe("/race/new: the Relay format", () => {
       sprint: pool("Sprint", 2, 4, 0, 0, 0, 2, 30),
     });
 
+  // Relay races are in beta: an admin creates them.
+  beforeEach(() => {
+    auth.user = { ...ORGANIZER, role: "admin" };
+  });
+
+  it.each(["organizer", "trusted"])(
+    "is not offered to a user who may not create a relay race (%s)",
+    async (role) => {
+      auth.user = { ...ORGANIZER, role };
+      relayPools();
+      await openPage("");
+
+      expect(formatOption(/^Relay/)).toBeNull();
+      expect(formatOption(/^Classic/)).not.toBeNull();
+      expect(formatOption(/^Elden Drift/)).not.toBeNull();
+      expect(formatOption(/^Speedrun/)).not.toBeNull();
+    },
+  );
+
   it("only offers the pools holding relay seeds, and counts those", async () => {
     relayPools();
     await openPage("");

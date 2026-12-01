@@ -55,6 +55,10 @@
   // theirs.
   let asked = $derived(parseRaceNewParams(page.url.searchParams));
   let setSeed = $derived(asked.seed);
+  // The Relay format is offered to those who may create a relay race only.
+  let formats = $derived(
+    FORMATS.filter((f) => f.key !== "relay" || auth.canCreateRelay),
+  );
 
   let name = $state("");
   let scheduledAt = $state("");
@@ -379,7 +383,7 @@
               role="radiogroup"
               aria-labelledby="format-label"
             >
-              {#each FORMATS as f (f.key)}
+              {#each formats as f (f.key)}
                 <label class="format-tab" class:active={format === f.key}>
                   <input
                     type="radio"

@@ -37,6 +37,9 @@ class AuthStore {
   isAdmin = $derived(this.user?.role === "admin");
   isTrusted = $derived(roleAtLeast(this.user?.role, "trusted"));
   canCreateRace = $derived(roleAtLeast(this.user?.role, "organizer"));
+  // Relay races are in beta: the server lets an admin alone create one
+  // (`RELAY_CREATOR_ROLE`), and reports a relay seed to nobody else.
+  canCreateRelay = $derived(roleAtLeast(this.user?.role, "admin"));
 
   /**
    * Initialize auth state. Cached user is already loaded from localStorage
