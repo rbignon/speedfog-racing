@@ -346,7 +346,7 @@ impl RaceTracker {
             self.render_countdown_overlay(ui, &mut bufs);
         }
 
-        self.render_item_banner(ui);
+        self.render_item_banner(ui, &mut bufs);
         self.render_relay_menu(ui, &mut bufs);
         self.render_relay_wait(ui, &mut bufs);
 
@@ -535,8 +535,10 @@ impl RaceTracker {
     /// uppercase title, a line and a detail, over a backdrop band the width
     /// of the widest of them. Sizes come from the display every frame; the
     /// faces are scaled from their atlas size. Text goes through a
-    /// full-screen click-through window, like the countdown glyphs.
-    fn render_item_banner(&self, ui: &hudhook::imgui::Ui) {
+    /// full-screen click-through window, like the countdown glyphs. The line
+    /// and the detail are cut to the layout's `text_max_width` (a relay
+    /// banner's name a runner, a boss or a zone), the cuts cached in `bufs`.
+    fn render_item_banner(&self, ui: &hudhook::imgui::Ui, bufs: &mut RenderBuffers) {
         let Some(banner) = self.machine.item_banner() else {
             return;
         };
@@ -581,6 +583,7 @@ impl RaceTracker {
             | WindowFlags::NO_FOCUS_ON_APPEARING
             | WindowFlags::NO_BRING_TO_FRONT_ON_FOCUS;
 
+        let cuts = &mut bufs.banner_cuts;
         ui.window("##speedfog-item-banner")
             .position([0.0, 0.0], Condition::Always)
             .size([dw, dh], Condition::Always)
@@ -631,27 +634,43 @@ impl RaceTracker {
                 }
                 let _font = ui.push_font(fonts.banner_body);
                 ui.set_window_font_scale(layout.line_px / BANNER_BODY_ATLAS_PX);
-                width = width.max(draw_centered(
+                cuts.update(
+                    CUT_LINE,
                     ui,
                     &banner.line,
-                    layout.center_x,
+                    layout.text_max_width,
+                    layout.line_px,
+                );
+                width = width.max(cuts.width(CUT_LINE));
+                draw_shadowed(
+                    ui,
+                    cuts.text(CUT_LINE),
+                    layout.center_x - cuts.width(CUT_LINE) * 0.5,
                     layout.line_y,
                     layout.shadow,
                     fade(c.text),
                     shadow_color,
-                ));
+                );
                 let detail = !banner.detail.is_empty();
                 if detail {
                     ui.set_window_font_scale(layout.detail_px / BANNER_BODY_ATLAS_PX);
-                    width = width.max(draw_centered(
+                    cuts.update(
+                        CUT_DETAIL,
                         ui,
                         &banner.detail,
-                        layout.center_x,
+                        layout.text_max_width,
+                        layout.detail_px,
+                    );
+                    width = width.max(cuts.width(CUT_DETAIL));
+                    draw_shadowed(
+                        ui,
+                        cuts.text(CUT_DETAIL),
+                        layout.center_x - cuts.width(CUT_DETAIL) * 0.5,
                         layout.detail_y,
                         layout.shadow,
                         fade(c.text_disabled),
                         shadow_color,
-                    ));
+                    );
                 }
                 ui.set_window_font_scale(1.0);
                 let half = width * 0.5;
@@ -2423,7 +2442,9 @@ impl CutCache {
         slot.source.clear();
         slot.source.push_str(text);
         let cut = truncate_to_width(ui, text, limit);
-        slot.was_cut = matches!(cut, Cow::Owned(_));
+        // Not `Cow::Owned`: under the ellipsis' own width the cut is the
+        // borrowed ellipsis alone.
+        slot.was_cut = cut != text;
         slot.cut.clear();
         slot.cut.push_str(&cut);
         slot.width = ui.calc_text_size(&cut)[0];
@@ -2489,27 +2510,6 @@ fn draw_shadowed(
     ui.text_colored(shadow_color, text);
     ui.set_cursor_screen_pos([x, y]);
     ui.text_colored(color, text);
-}
-
-/// Draw `text` with its middle at `center_x`, a dark copy offset by `shadow`
-/// under it, and return its width. The caller pushed the face and set the
-/// window font scale.
-fn draw_centered(
-    ui: &hudhook::imgui::Ui,
-    text: &str,
-    center_x: f32,
-    y: f32,
-    shadow: f32,
-    color: [f32; 4],
-    shadow_color: [f32; 4],
-) -> f32 {
-    let width = ui.calc_text_size(text)[0];
-    let x = center_x - width * 0.5;
-    ui.set_cursor_screen_pos([x + shadow, y + shadow]);
-    ui.text_colored(shadow_color, text);
-    ui.set_cursor_screen_pos([x, y]);
-    ui.text_colored(color, text);
-    width
 }
 
 /// Draw the backdrop band of a top-centre block on the background draw list,

@@ -72,6 +72,8 @@ pub(crate) struct RenderBuffers {
     pub countdown_label: String,
     /// Seconds left of the reminder row being drawn.
     pub reminder_secs: String,
+    /// The line and the detail of the item banner, cut to width.
+    pub banner_cuts: CutCache,
     /// The texts of the relay block (waiting banner or menu), cut to width.
     pub relay_block_cuts: CutCache,
     /// The texts of the panel's relay line, cut to width.
@@ -92,6 +94,7 @@ impl Default for RenderBuffers {
             banner_text: String::new(),
             countdown_label: String::new(),
             reminder_secs: String::new(),
+            banner_cuts: CutCache::default(),
             relay_block_cuts: CutCache::default(),
             relay_line_cuts: CutCache::default(),
         }

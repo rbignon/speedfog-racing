@@ -8,6 +8,8 @@ use crate::core::key_names::{key_to_name, name_to_key, KeyCode};
 use crate::core::relay_menu::key_level;
 use hudhook::imgui::{Key, Ui};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tracing::warn;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -106,7 +108,7 @@ impl Hotkey {
     pub fn read_level(&self, ui: &Ui, overlay_shown: bool, stale: &mut bool) -> (bool, bool) {
         key_level(
             ui.is_key_down(imgui_key(self.key)),
-            || overlay_shown && game_has_focus(),
+            || overlay_shown && focus_or_note(),
             stale,
         )
     }
@@ -115,6 +117,18 @@ impl Hotkey {
     pub fn label(&self) -> String {
         key_to_name(self.key).to_uppercase()
     }
+}
+
+/// `game_has_focus`, and one line in the log the first time a press is
+/// dropped for it: on a setup where the game takes keys without owning the
+/// foreground window, the key never counts and nothing else tells why.
+fn focus_or_note() -> bool {
+    static NOTED: AtomicBool = AtomicBool::new(false);
+    let focus = game_has_focus();
+    if !focus && !NOTED.swap(true, Ordering::Relaxed) {
+        warn!("[RELAY] Key ignored: the game is not the foreground window (logged once)");
+    }
+    focus
 }
 
 /// The foreground window belongs to this process.

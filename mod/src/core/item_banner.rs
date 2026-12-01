@@ -48,6 +48,9 @@ pub struct BannerLayout {
     pub detail_y: f32,
     /// Offset of the 1 px dark shadow under each text and the icon.
     pub shadow: f32,
+    /// Widest line or detail the banner draws, cut beyond it. Infinite for a
+    /// banner with an icon, whose texts are a race item's.
+    pub text_max_width: f32,
 }
 
 impl BannerLayout {
@@ -83,13 +86,15 @@ pub fn banner_layout(display: [f32; 2]) -> BannerLayout {
         detail_px,
         detail_y,
         shadow: 1.0,
+        text_max_width: f32::INFINITY,
     }
 }
 
 /// The banner's layout with or without its icon. A banner with no icon (the
 /// relay's transient ones) hangs from the relay block's top and takes its
-/// sizes, so it lands where the waiting banner and the menu are; one with an
-/// icon is `banner_layout`.
+/// sizes and its text limit (its line names a runner, a boss or a zone), so
+/// it lands where the waiting banner and the menu are; one with an icon is
+/// `banner_layout`.
 pub fn banner_layout_for(display: [f32; 2], has_icon: bool) -> BannerLayout {
     if has_icon {
         return banner_layout(display);
@@ -107,6 +112,7 @@ pub fn banner_layout_for(display: [f32; 2], has_icon: bool) -> BannerLayout {
         detail_px: block.detail_px,
         detail_y: block.detail_y,
         shadow: block.shadow,
+        text_max_width: block.text_max_width,
     }
 }
 
@@ -412,6 +418,23 @@ mod tests {
             let noted = relay_block_layout(display, 4);
             assert!((noted.row_top(3) - menu.row_top(3)).abs() < 0.01);
             assert!(noted.detail_y >= noted.row_top(4));
+        }
+    }
+
+    #[test]
+    fn a_banner_with_no_icon_cuts_its_texts_where_the_relay_block_does() {
+        for display in [[1280.0, 720.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
+            // It carries a runner's name and a boss's or a zone's, like the
+            // waiting banner whose place and sizes it takes: the same limit
+            // keeps its band inside the block's widest one.
+            let bare = banner_layout_for(display, false);
+            let wait = relay_block_layout(display, 0);
+            assert_eq!(bare.text_max_width, wait.text_max_width);
+            assert!(bare.text_max_width < display[0]);
+            // A race item's texts are the catalog's: never cut.
+            assert!(banner_layout_for(display, true)
+                .text_max_width
+                .is_infinite());
         }
     }
 

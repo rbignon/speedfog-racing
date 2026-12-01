@@ -2838,6 +2838,13 @@ impl RaceMachine {
                     let use_flags = &self.item_use_flags;
                     self.in_flight_event_flags
                         .retain(|_, flag| use_flags.binary_search(&flag.flag_id).is_err());
+                    // The returns to the Roundtable Hold the voided run gave
+                    // up were its own. Only a frame that lowers the lock
+                    // clears them otherwise, and a runner who sat on the
+                    // title screen through the reset had none: their new
+                    // character would stay locked at the Chapel for good.
+                    self.relay_warp_landings = 0;
+                    self.relay_warp_given_up = false;
                 }
                 // Immediately reflect running status so is_race_running() gates open
                 // without waiting for the race_status_change message that follows.
@@ -16518,6 +16525,43 @@ mod tests {
         // Waiting again: the return works once more.
         update(&mut m, relay_info("waiting"), t0, at + 3_100);
         run_until_warp(&mut m, t0, at + 3_100);
+    }
+
+    #[test]
+    fn a_new_start_forgets_the_returns_the_voided_run_gave_up() {
+        // The first run: two warps landed elsewhere, the return is over.
+        let t0 = Instant::now();
+        let mut m = locked_at_roundtable(t0);
+        let mut at = 400;
+        for _ in 0..2 {
+            let raise = run_until_warp(&mut m, t0, at);
+            let exit = load_in(&mut m, t0, raise + 100, IN_ZONE);
+            at = exit + 100;
+        }
+        assert_eq!(m.relay_warp_landings, 2);
+        // The runner quits to the title screen and stays there while the
+        // organizer resets the race (the socket drops, the mod comes back
+        // into setup): no frame can write the lock down, which alone would
+        // have cleared the count.
+        go(&mut m, t0, at, None);
+        let reset = t0 + ms(at + 100);
+        m.handle_message(
+            MachineMessage::StatusChanged(ConnectionStatus::Reconnecting),
+            reset,
+        );
+        m.handle_message(
+            MachineMessage::StatusChanged(ConnectionStatus::Connected),
+            reset,
+        );
+        m.handle_message(relay_auth("setup", Some(setup_relay_info())), reset);
+        go(&mut m, t0, at + 200, None);
+        // The race starts again, another runner first.
+        m.handle_message(MachineMessage::RaceStart(0), t0 + ms(at + 300));
+        update(&mut m, relay_info_with("waiting", "ready"), t0, at + 300);
+        // Their New Game loads at the Chapel, locked: it is sent to the Hold.
+        let exit = load_in(&mut m, t0, at + 400, CHAPEL_MAP);
+        let fx = go_over(&mut m, t0, exit + 100, exit + 4_000, Some(CHAPEL_MAP));
+        assert_eq!(times_of(&fx, &warp(true)).len(), 1, "{fx:?}");
     }
 
     #[test]
