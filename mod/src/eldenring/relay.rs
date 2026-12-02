@@ -198,10 +198,10 @@ fn read_state(reader: &EventFlagReader, game: &GameState) -> Result<Read, Captur
 }
 
 /// What an apply writes (`core::relay_apply::plan`), on the calling (worker)
-/// thread: the take's boss defeat flags and those of the state's grace flags
-/// that are graces of this game. Writes nothing. Logs the plan once, with the
-/// counts, the grace flags left out, and the duration; `generation` is the
-/// apply's, for the log.
+/// thread: the take's boss defeat flags with their aftermath flags, and those
+/// of the state's grace flags that are graces of this game. Writes nothing.
+/// Logs the plan once, with the counts, the grace flags left out, and the
+/// duration; `generation` is the apply's, for the log.
 pub fn plan_apply(defeat_flags: &[u32], state_graces: &[u32], generation: u64) -> ApplyPlan {
     profile_span!("relay.apply_plan");
     let started = Instant::now();
@@ -210,6 +210,7 @@ pub fn plan_apply(defeat_flags: &[u32], state_graces: &[u32], generation: u64) -
     info!(
         generation,
         defeats = counts.defeats,
+        aftermaths = counts.aftermaths,
         graces = counts.graces,
         not_grace = counts.not_grace,
         not_graces = ?plan.not_graces,
@@ -294,7 +295,7 @@ pub fn apply_loot(reader: &EventFlagReader, entry: &RelayLootEntry, paid: bool) 
 pub fn step_writer(reader: &EventFlagReader) -> impl FnMut(ApplyStep) -> bool + '_ {
     let mut page = None;
     move |step| match step {
-        ApplyStep::Defeat(flag) | ApplyStep::Grace(flag) => {
+        ApplyStep::Defeat(flag) | ApplyStep::Aftermath(flag) | ApplyStep::Grace(flag) => {
             profile_span!("relay.raise_flag");
             let page = page.get_or_insert_with(|| reader.resolve_category(flag));
             reader.set_flag_cached(flag, true, page.as_ref())

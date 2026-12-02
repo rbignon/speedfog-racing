@@ -1,12 +1,12 @@
-//! A relay take's world in the receiver's game: which flags to raise, from
-//! the take (the state's grace flags, the team's boss defeat flags) and this
+//! A relay take's world in the receiver's game: which flags to raise, from the
+//! take (the state's grace flags, the team's boss defeat flags), the game's
+//! own rules (the aftermath flags of a defeat, `DEFEAT_AFTERMATH`) and this
 //! game's graces, then the writes paced over frames. The shell reads this
-//! game's grace flags on its worker thread and hands them here (`plan`);
-//! the plan's writes are made on the tracker's frame thread (the Present
-//! hook, not the game's own threads), a bounded batch per frame
-//! (`ApplyRun`), until they are done, the deadline passes, a loading screen
-//! comes, or the take is no longer applying. Pure: nothing here reads or
-//! writes the game, or logs.
+//! game's grace flags on its worker thread and hands them here (`plan`); the
+//! plan's writes are made on the tracker's frame thread (the Present hook, not
+//! the game's own threads), a bounded batch per frame (`ApplyRun`), until they
+//! are done, the deadline passes, a loading screen comes, or the take is no
+//! longer applying. Pure: nothing here reads or writes the game, or logs.
 
 use std::time::{Duration, Instant};
 
@@ -46,21 +46,25 @@ pub fn slow_apply_interval(value: Option<&str>, profiling_build: bool) -> Option
 }
 
 /// One write of an apply, in the order they are made: the grace flags, then
-/// the boss defeat flags. A grace an apply cut for good leaves unwritten is
-/// lost for the team, since the next handoff captures this runner's graces.
+/// the boss defeat flags, each followed by its aftermath flags. A grace an
+/// apply cut for good leaves unwritten is lost for the team, since the next
+/// handoff captures this runner's graces.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApplyStep {
     /// Raise this grace flag.
     Grace(u32),
     /// Raise this boss defeat flag.
     Defeat(u32),
+    /// Raise this aftermath flag of the defeat flag before it
+    /// (`DEFEAT_AFTERMATH`).
+    Aftermath(u32),
 }
 
 impl ApplyStep {
     /// The flag the step raises.
     pub fn target(self) -> u32 {
         match self {
-            ApplyStep::Grace(flag) | ApplyStep::Defeat(flag) => flag,
+            ApplyStep::Grace(flag) | ApplyStep::Defeat(flag) | ApplyStep::Aftermath(flag) => flag,
         }
     }
 }
@@ -70,6 +74,8 @@ impl ApplyStep {
 pub struct PlanCounts {
     /// Boss defeat flags planned.
     pub defeats: usize,
+    /// Aftermath flags planned, for the defeat flags that have some.
+    pub aftermaths: usize,
     /// Grace flags planned.
     pub graces: usize,
     /// Grace flags of the state that are no grace of this game, never set.
@@ -85,11 +91,33 @@ pub struct ApplyPlan {
     pub not_graces: Vec<u32>,
 }
 
+/// The flags the game raises by itself once it has played what follows a
+/// boss's defeat (a warp back, a respawn point), each paired with the
+/// boss's defeat flag: (defeat flag, aftermath flag). For the game, a save
+/// that carries a defeat flag without them was left in the middle of that
+/// sequence: it plays it at the next load of the boss's map, wherever the
+/// player stands. An apply therefore raises them with the defeat flag.
+/// They are flags of the game's own events, the same in every seed. A boss
+/// whose defeat is followed by nothing of the kind has no pair
+/// (docs/RELAY.md, "Game access", says how the bosses were checked).
+const DEFEAT_AFTERMATH: &[(u32, u32)] = &[
+    // Rennala's arena. Event 14002800 of m14_00_00_00 warps the player to
+    // the library 8 s after the defeat, sets the respawn point there, then
+    // raises 14000804. Started with 14000800 raised and 14000804 not, it
+    // does all of that at once, and the map also loads for a player in a
+    // map next to it.
+    (14_000_800, 14_000_804),
+];
+
 /// The writes of a take's world. `defeat_flags` are the boss defeat flags to
 /// raise (the machine kept only the seed's bosses); `grace_flags` the
 /// state's (none without a state); `graces` this game's grace flags, sorted.
-/// A grace flag is raised only when it is one of `graces`. Each write comes
-/// once.
+/// A grace flag is raised only when it is one of `graces`. A defeat flag's
+/// aftermath flags (`DEFEAT_AFTERMATH`) come right after it, so they share
+/// its frame's batch but for a batch that ends between them: an apply cut
+/// there leaves the defeat flag alone, until the next apply raises both
+/// (the other order could leave a save where the game no longer records
+/// that boss's defeat). Each write comes once.
 pub fn plan(defeat_flags: &[u32], grace_flags: &[u32], graces: &[u32]) -> ApplyPlan {
     let mut counts = PlanCounts::default();
     let mut state_graces = grace_flags.to_vec();
@@ -106,7 +134,13 @@ pub fn plan(defeat_flags: &[u32], grace_flags: &[u32], graces: &[u32]) -> ApplyP
     defeats.sort_unstable();
     defeats.dedup();
     counts.defeats = defeats.len();
-    steps.extend(defeats.into_iter().map(ApplyStep::Defeat));
+    for defeat in defeats {
+        steps.push(ApplyStep::Defeat(defeat));
+        for (_, flag) in DEFEAT_AFTERMATH.iter().filter(|(boss, _)| *boss == defeat) {
+            steps.push(ApplyStep::Aftermath(*flag));
+            counts.aftermaths += 1;
+        }
+    }
     ApplyPlan {
         steps,
         counts,
@@ -133,6 +167,8 @@ pub enum ApplyEnd {
 pub struct Written {
     pub defeats: usize,
     pub defeats_failed: usize,
+    pub aftermaths: usize,
+    pub aftermaths_failed: usize,
     pub graces: usize,
     pub graces_failed: usize,
 }
@@ -142,6 +178,7 @@ impl Written {
         let (done, failed) = match step {
             ApplyStep::Defeat(_) => (&mut self.defeats, &mut self.defeats_failed),
             ApplyStep::Grace(_) => (&mut self.graces, &mut self.graces_failed),
+            ApplyStep::Aftermath(_) => (&mut self.aftermaths, &mut self.aftermaths_failed),
         };
         if made {
             *done += 1;
@@ -367,6 +404,7 @@ mod tests {
             plan.counts,
             PlanCounts {
                 defeats: 2,
+                aftermaths: 0,
                 graces: 2,
                 not_grace: 0,
             }
@@ -391,6 +429,53 @@ mod tests {
         let none = super::plan(&[BOSS], &[71_190], &[]);
         assert_eq!(none.steps, [ApplyStep::Defeat(BOSS)]);
         assert_eq!(none.counts.not_grace, 1);
+    }
+
+    /// A pair of `DEFEAT_AFTERMATH`: the defeat flag of Rennala's arena and
+    /// the flag the game raises once it has taken the player back to the
+    /// library.
+    const RENNALA: u32 = 14_000_800;
+    const RENNALA_RETURNED: u32 = 14_000_804;
+
+    #[test]
+    fn a_defeat_flag_brings_its_aftermath_flag_right_after_it_and_once() {
+        let plan = plan(&[15_000_800, RENNALA, BOSS, RENNALA], &[71_190], &[71_190]);
+        assert_eq!(
+            plan.steps,
+            [
+                ApplyStep::Grace(71_190),
+                ApplyStep::Defeat(BOSS),
+                ApplyStep::Defeat(RENNALA),
+                ApplyStep::Aftermath(RENNALA_RETURNED),
+                ApplyStep::Defeat(15_000_800),
+            ]
+        );
+        assert_eq!(
+            plan.counts,
+            PlanCounts {
+                defeats: 3,
+                aftermaths: 1,
+                graces: 1,
+                not_grace: 0,
+            }
+        );
+    }
+
+    #[test]
+    fn the_aftermath_table_pairs_each_flag_once_and_never_a_defeat_flag_of_its_own() {
+        for (i, (_, flag)) in DEFEAT_AFTERMATH.iter().enumerate() {
+            // A plan makes each write once.
+            assert!(
+                DEFEAT_AFTERMATH[..i].iter().all(|(_, other)| other != flag),
+                "{flag}"
+            );
+            // Raised as an aftermath, a defeat flag of the table would mark
+            // a boss dead that no take named.
+            assert!(
+                DEFEAT_AFTERMATH.iter().all(|(boss, _)| boss != flag),
+                "{flag}"
+            );
+        }
     }
 
     /// A batch clock for writes that cost nothing.
@@ -529,9 +614,37 @@ mod tests {
                 defeats_failed: 1,
                 graces: 1,
                 graces_failed: 1,
+                ..Written::default()
             }
         );
         assert_eq!(run.failed(), [76_101, BOSS]);
+    }
+
+    #[test]
+    fn an_aftermath_write_is_counted_apart_from_the_defeats() {
+        let t0 = Instant::now();
+        let mut run = ApplyRun::new("h1".to_string(), 7, Some(ROUNDTABLE_MAP_ID), t0);
+        // The second aftermath flag is made up: its write fails.
+        run.set_plan(vec![
+            ApplyStep::Defeat(BOSS),
+            ApplyStep::Aftermath(BOSS + 4),
+            ApplyStep::Defeat(RENNALA),
+            ApplyStep::Aftermath(RENNALA_RETURNED),
+        ]);
+        let end = run.write_frame(true, t0 + ms(20), quick, |step| {
+            step != ApplyStep::Aftermath(BOSS + 4)
+        });
+        assert_eq!(end, Some(ApplyEnd::Complete));
+        assert_eq!(
+            run.written(),
+            Written {
+                defeats: 2,
+                aftermaths: 1,
+                aftermaths_failed: 1,
+                ..Written::default()
+            }
+        );
+        assert_eq!(run.failed(), [BOSS + 4]);
     }
 
     #[test]
