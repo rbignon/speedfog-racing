@@ -247,3 +247,21 @@ async def test_get_me_overlay_settings_null_by_default(test_client, async_sessio
         )
         assert response.status_code == 200
         assert response.json()["overlay_settings"] is None
+
+
+@pytest.mark.asyncio
+async def test_auth_me_returns_a_boolean_setting_as_a_boolean(test_client, user_with_token):
+    """/auth/me must not narrow a stored boolean to a number (false read back as 0.0)."""
+    _, token = user_with_token
+    headers = {"Authorization": f"Bearer {token}"}
+    async with test_client as client:
+        await client.patch(
+            "/api/users/me/settings",
+            json={"relay_boss_music": False, "font_size": 24.0},
+            headers=headers,
+        )
+        response = await client.get("/api/auth/me", headers=headers)
+        settings = response.json()["overlay_settings"]
+        assert settings["relay_boss_music"] is False
+        assert settings["font_size"] == 24.0
+        assert not isinstance(settings["font_size"], bool)

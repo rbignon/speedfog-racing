@@ -122,6 +122,17 @@ class AuthStore {
       setStoredUser(this.user);
     }
   }
+
+  /**
+   * Apply changed user fields to the in-memory user and the cached copy, so a
+   * reload before the next refresh does not read the values from before.
+   */
+  updateUser(changes: Partial<AuthUser>): void {
+    if (this.user) {
+      this.user = { ...this.user, ...changes };
+      setStoredUser(this.user);
+    }
+  }
 }
 
 export const auth = new AuthStore();

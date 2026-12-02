@@ -97,13 +97,13 @@
     try {
       await Promise.all([
         updateLocale(selectedLocale).then((r) => {
-          if (auth.user) auth.user.locale = r.locale;
+          auth.updateUser({ locale: r.locale });
         }),
         updateOverlaySettings({
           font_size: fontSize,
           leaderboard_mode: leaderboardMode,
         }).then((r) => {
-          if (auth.user) auth.user.overlay_settings = r.overlay_settings;
+          auth.updateUser({ overlay_settings: r.overlay_settings });
         }),
       ]);
       overlaySuccess = true;
@@ -123,7 +123,7 @@
       const r = await updateOverlaySettings({
         relay_boss_music: relayBossMusic,
       });
-      if (auth.user) auth.user.overlay_settings = r.overlay_settings;
+      auth.updateUser({ overlay_settings: r.overlay_settings });
       relaySuccess = true;
       setTimeout(() => (relaySuccess = false), 3000);
     } catch (e) {
