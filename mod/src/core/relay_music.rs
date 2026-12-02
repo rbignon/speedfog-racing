@@ -28,6 +28,7 @@ impl FlagSet {
     }
 
     pub fn is_empty(&self) -> bool {
+        // Every constructor fills the slots from the first, with no gap.
         self.0[0] == 0
     }
 

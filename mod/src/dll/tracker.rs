@@ -1076,13 +1076,17 @@ impl RaceTracker {
                     let page_ref = flag_page.as_ref().and_then(|p| p.as_ref());
                     // A write the reader cannot make (its category not
                     // found, the flag manager not reachable) changes nothing
-                    // in game. Every flag write is one event (a change, a
-                    // capture, a message), never a per-frame write: this logs
-                    // once per failed write. At warn level while the player is
-                    // loaded, where every write is expected to land (the relay
-                    // flags are written only then); outside the world (the
-                    // title screen) the death marker flags of a message fail
-                    // by the dozen, at debug level.
+                    // in game. This logs once per failed write. A flag write
+                    // is an event (a change, a capture, a message) or the
+                    // boss music's repeat, one write per listed flag every
+                    // second while a theme is wanted: on a seed whose flag
+                    // category is not allocated that is up to one line per
+                    // listed flag per second. Never a per-frame write. At
+                    // warn level while the player is loaded, where every
+                    // write is expected to land (the relay flags are written
+                    // only then); outside the world (the title screen) the
+                    // death marker flags of a message fail by the dozen, at
+                    // debug level.
                     if !self
                         .event_flag_reader
                         .set_flag_cached(flag_id, value, page_ref)

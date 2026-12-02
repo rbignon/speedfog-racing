@@ -24262,9 +24262,20 @@ mod tests {
         update(&mut m, watch_info("holder", &[WATCH_1, WATCH_2]), t0, 50);
         let (t, f) = (Some(true), Some(false));
         assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_100, [t, f])), Some(1));
-        // Between two reports nothing is read, and nothing is sent.
+        // Between two reports nothing is sent, whatever the reads say.
         assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_600, [t, t])), None);
         assert_eq!(sent_phase(&go_reading(&mut m, t0, 2_200, [t, t])), Some(2));
+    }
+
+    #[test]
+    fn the_holders_own_setting_does_not_gate_the_phase_report() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("holder", t0);
+        m.set_relay_boss_music(false);
+        update(&mut m, watch_info("holder", &[WATCH_1, WATCH_2]), t0, 50);
+        assert_eq!(m.relay_music_watch(), [WATCH_1, WATCH_2]);
+        let (t, f) = (Some(true), Some(false));
+        assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_100, [t, f])), Some(1));
     }
 
     #[test]
