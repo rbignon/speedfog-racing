@@ -192,6 +192,22 @@ def test_generate_player_config_leaderboard_mode_defaults_to_centered(mock_parti
         assert config["overlay"]["leaderboard_mode"] == "centered"
 
 
+@pytest.mark.parametrize(
+    "stored, expected",
+    [
+        (None, True),
+        ({}, True),
+        ({"relay_boss_music": False}, False),
+        ({"relay_boss_music": "no"}, True),
+    ],
+)
+def test_the_config_s_boss_music_follows_the_setting(mock_participant, mock_race, stored, expected):
+    """Only a stored False turns the music off: anything else the mod would read as on."""
+    mock_participant.user.overlay_settings = stored
+    config = tomllib.loads(generate_player_config(mock_participant, mock_race))
+    assert config["relay"]["boss_music"] is expected
+
+
 def test_player_and_training_configs_set_up_the_overlay_alike(mock_participant, mock_race):
     """The race and training templates are separate strings: they must parse and agree."""
     mock_participant.user.overlay_settings = {"font_size": 24.0, "leaderboard_mode": "top"}

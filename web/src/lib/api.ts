@@ -32,6 +32,7 @@ export type LeaderboardMode = "centered" | "top";
 export interface OverlaySettings {
   font_size?: number;
   leaderboard_mode?: LeaderboardMode;
+  relay_boss_music?: boolean;
 }
 
 export interface AuthUser extends User {

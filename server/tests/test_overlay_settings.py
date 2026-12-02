@@ -74,6 +74,35 @@ async def test_update_overlay_settings(test_client, user_with_token):
 
 
 @pytest.mark.asyncio
+async def test_the_relay_music_setting_is_saved_and_survives_another_update(
+    test_client, user_with_token
+):
+    """A False value is kept (not read as unset), and merges both ways with other settings."""
+    _, token = user_with_token
+    headers = {"Authorization": f"Bearer {token}"}
+    async with test_client as client:
+        response = await client.patch(
+            "/api/users/me/settings", json={"relay_boss_music": False}, headers=headers
+        )
+        assert response.status_code == 200
+        assert response.json()["overlay_settings"] == {"relay_boss_music": False}
+        response = await client.patch(
+            "/api/users/me/settings", json={"font_size": 24.0}, headers=headers
+        )
+        assert response.json()["overlay_settings"] == {
+            "relay_boss_music": False,
+            "font_size": 24.0,
+        }
+        response = await client.patch(
+            "/api/users/me/settings", json={"relay_boss_music": True}, headers=headers
+        )
+        assert response.json()["overlay_settings"] == {
+            "relay_boss_music": True,
+            "font_size": 24.0,
+        }
+
+
+@pytest.mark.asyncio
 async def test_update_overlay_settings_validates_range(test_client, user_with_token):
     """PATCH /users/me/settings rejects out-of-range font_size."""
     _, token = user_with_token

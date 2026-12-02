@@ -78,15 +78,15 @@ Daily Seeds are regular `Race` rows with `daily_date IS NOT NULL`; the underlyin
 
 ### Users
 
-| Method | Endpoint                         | Auth   | Description                                             |
-| ------ | -------------------------------- | ------ | ------------------------------------------------------- |
-| GET    | `/api/users/search`              | Bearer | Search users by username or display name prefix (`?q=`) |
-| GET    | `/api/users/me`                  | Bearer | Get user profile                                        |
-| PATCH  | `/api/users/me/locale`           | Bearer | Update locale preference                                |
-| PATCH  | `/api/users/me/settings`         | Bearer | Update overlay settings (e.g. `font_size`)              |
-| GET    | `/api/users/me/races`            | Bearer | Races where user is organizer or participant            |
-| GET    | `/api/users/{username}`          | -      | Public user profile                                     |
-| GET    | `/api/users/{username}/activity` | -      | User activity timeline                                  |
+| Method | Endpoint                         | Auth   | Description                                                                                                                                                                                                   |
+| ------ | -------------------------------- | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET    | `/api/users/search`              | Bearer | Search users by username or display name prefix (`?q=`)                                                                                                                                                       |
+| GET    | `/api/users/me`                  | Bearer | Get user profile                                                                                                                                                                                              |
+| PATCH  | `/api/users/me/locale`           | Bearer | Update locale preference                                                                                                                                                                                      |
+| PATCH  | `/api/users/me/settings`         | Bearer | Update overlay settings (`font_size`, `leaderboard_mode`, `relay_boss_music`); only the fields sent change, `relay_boss_music` (boolean, on when absent) is written into the seed pack's `[relay] boss_music` |
+| GET    | `/api/users/me/races`            | Bearer | Races where user is organizer or participant                                                                                                                                                                  |
+| GET    | `/api/users/{username}`          | -      | Public user profile                                                                                                                                                                                           |
+| GET    | `/api/users/{username}/activity` | -      | User activity timeline                                                                                                                                                                                        |
 
 ### Invites
 

@@ -90,6 +90,11 @@ def _get_leaderboard_mode(user_settings: dict[str, Any] | None) -> str:
     return str(mode) if mode in get_args(LeaderboardMode) else DEFAULT_LEADERBOARD_MODE
 
 
+def _get_relay_boss_music(user_settings: dict[str, Any] | None) -> bool:
+    """Whether the user wants the holder's boss music, on unless stored as exactly False."""
+    return (user_settings or {}).get("relay_boss_music") is not False
+
+
 def sanitize_filename(name: str) -> str:
     """Sanitize a string for safe use as a filename component."""
     return re.sub(r"[^a-zA-Z0-9_]", "", name) or "unknown"
@@ -580,6 +585,10 @@ border_color = "#253550"
 toggle_ui = "f9"
 toggle_leaderboard = "f10"
 relay = "f8"
+
+[relay]
+# Play the boss music of your team's holder while you wait at the Roundtable Hold
+boss_music = {"true" if _get_relay_boss_music(participant.user.overlay_settings) else "false"}
 """
 
 

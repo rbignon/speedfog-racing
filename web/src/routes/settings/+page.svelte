@@ -15,13 +15,14 @@
   import { rewards } from "$lib/stores/rewards.svelte";
   import RewardsPicker from "$lib/components/RewardsPicker.svelte";
 
-  type Tab = "overlay" | "rewards";
+  type Tab = "overlay" | "rewards" | "relay";
 
   let activeTab = $state<Tab>("overlay");
   let locales = $state<LocaleInfo[]>([]);
   let selectedLocale = $state("en");
   let fontSize = $state(20);
   let leaderboardMode = $state<LeaderboardMode>("centered");
+  let relayBossMusic = $state(true);
   let inventory = $state<MyInventoryDto | null>(null);
   let selectedTemplateId = $state("default");
   let selectedBadgeId = $state<string | null>(null);
@@ -48,6 +49,10 @@
   let overlayError = $state<string | null>(null);
   let overlaySuccess = $state(false);
 
+  let savingRelay = $state(false);
+  let relayError = $state<string | null>(null);
+  let relaySuccess = $state(false);
+
   let savingRewards = $state(false);
   let rewardsError = $state<string | null>(null);
   let rewardsSuccess = $state(false);
@@ -59,11 +64,17 @@
     }
     if (typeof window !== "undefined" && window.location.hash === "#rewards") {
       activeTab = "rewards";
+    } else if (
+      typeof window !== "undefined" &&
+      window.location.hash === "#relay"
+    ) {
+      activeTab = "relay";
     }
     selectedLocale = auth.user?.locale ?? "en";
     fontSize = auth.user?.overlay_settings?.font_size ?? 20;
     leaderboardMode =
       auth.user?.overlay_settings?.leaderboard_mode ?? "centered";
+    relayBossMusic = auth.user?.overlay_settings?.relay_boss_music ?? true;
     const [loadedLocales, loadedInventory] = await Promise.all([
       fetchLocales(),
       fetchMyInventory(),
@@ -101,6 +112,24 @@
       overlayError = e instanceof Error ? e.message : "Failed to save";
     } finally {
       savingOverlay = false;
+    }
+  }
+
+  async function saveRelay() {
+    savingRelay = true;
+    relayError = null;
+    relaySuccess = false;
+    try {
+      const r = await updateOverlaySettings({
+        relay_boss_music: relayBossMusic,
+      });
+      if (auth.user) auth.user.overlay_settings = r.overlay_settings;
+      relaySuccess = true;
+      setTimeout(() => (relaySuccess = false), 3000);
+    } catch (e) {
+      relayError = e instanceof Error ? e.message : "Failed to save";
+    } finally {
+      savingRelay = false;
     }
   }
 
@@ -157,6 +186,13 @@
       onclick={() => (activeTab = "rewards")}
     >
       Rewards
+    </button>
+    <button
+      class="tab"
+      class:active={activeTab === "relay"}
+      onclick={() => (activeTab = "relay")}
+    >
+      Relay races
     </button>
   </div>
 
@@ -248,6 +284,42 @@
       {/if}
       {#if overlayError}
         <span class="error-msg">{overlayError}</span>
+      {/if}
+    </div>
+  {:else if activeTab === "relay"}
+    <section class="setting-group" id="relay">
+      <p class="description">
+        Settings for relay races. They apply when you download a seed.
+      </p>
+
+      <div class="setting-field">
+        <span class="field-label">Boss music while waiting</span>
+        <p class="field-description">
+          While you wait at the Roundtable Hold, you hear the music of the boss
+          your team's holder is fighting.
+        </p>
+        <div class="choice-list">
+          <label>
+            <input type="checkbox" bind:checked={relayBossMusic} />
+            Play the holder's boss music
+          </label>
+        </div>
+      </div>
+    </section>
+
+    <div class="actions">
+      <button
+        class="btn btn-primary"
+        onclick={saveRelay}
+        disabled={savingRelay}
+      >
+        {savingRelay ? "Saving..." : "Save"}
+      </button>
+      {#if relaySuccess}
+        <span class="success-msg">Saved!</span>
+      {/if}
+      {#if relayError}
+        <span class="error-msg">{relayError}</span>
       {/if}
     </div>
   {:else if activeTab === "rewards"}
