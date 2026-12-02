@@ -339,6 +339,10 @@ pub struct TickInput {
     /// Weapons for the status_update, read by the shell only when
     /// `wants_status_update` said one may fire this frame.
     pub weapons: [Option<i32>; 2],
+    /// Whether each flag of `relay_music_watch` reads raised, slot for
+    /// slot, read by the shell with the weapons. `None` for a slot not read:
+    /// no flag named there, the flag unreadable, or no read this frame.
+    pub music_watch: [Option<bool>; 2],
     /// Whether the flag reader diagnosed OK (None = flags not read).
     pub flag_reader_ok: Option<bool>,
     /// The relay baton key is down this frame (repeated key-down events of
@@ -433,6 +437,9 @@ pub enum Effect {
         weapons: [Option<i32>; 2],
         /// Cumulative debug-flag mask since the race start.
         debug_flags: u32,
+        /// A relay holder's fight phase (`relay_music::phase` of
+        /// `relay_music_watch` and the frame's `TickInput.music_watch`).
+        boss_phase: u8,
     },
     SendEventFlag {
         flag_id: u32,
@@ -786,6 +793,10 @@ pub struct RaceMachine {
     /// The boss music flags this process raised in the current loaded
     /// stretch, and when it last raised them (`maintain_relay_music`).
     relay_music: Held,
+    /// The flags the server names for a holder to read, the phase of its
+    /// fight (`RelayInfo.music_watch_flags`), turned into two fixed slots
+    /// on receipt, 0 for none; `[0, 0]` without relay.
+    relay_music_watch: [u32; 2],
     /// The first frame of the current run of frames without the link
     /// (`None` while connected): the boss music stays wanted
     /// `relay_music::LINK_GRACE` from it.
@@ -1187,6 +1198,7 @@ impl RaceMachine {
             relay_boss_music: true,
             relay_music_flags: FlagSet::default(),
             relay_music: Held::default(),
+            relay_music_watch: [0, 0],
             relay_music_offline_since: None,
             relay_warp: None,
             relay_warp_given_up: false,
@@ -1992,6 +2004,20 @@ impl RaceMachine {
             && self.relay_live()
     }
 
+    /// The flags the shell reads for the next status update, whose
+    /// `boss_phase` counts them (`TickInput.music_watch`): the ones the
+    /// server names for the fight (`RelayInfo.music_watch_flags`) while the
+    /// runner is the live holder, `[0, 0]` otherwise. A 0 slot is no flag,
+    /// and is not read. Not gated by the player's boss music setting: the
+    /// phase is for the teammates' music, not the runner's own.
+    pub fn relay_music_watch(&self) -> [u32; 2] {
+        if self.relay_holder_live() {
+            self.relay_music_watch
+        } else {
+            [0, 0]
+        }
+    }
+
     /// The socket is down: what was waiting on it is stale. A release the
     /// server will have cancelled is forgotten (a reconnection does not
     /// repeat it), a capture in flight will answer for nothing, a checkpoint
@@ -2125,6 +2151,10 @@ impl RaceMachine {
         self.relay_music_flags = relay
             .as_ref()
             .map(|r| FlagSet::from_wire(&r.music_flags))
+            .unwrap_or_default();
+        self.relay_music_watch = relay
+            .as_ref()
+            .map(|r| relay_music::watch_from_wire(&r.music_watch_flags))
             .unwrap_or_default();
         self.relay_received_at = Some(now);
         self.relay = relay;
@@ -4789,6 +4819,7 @@ impl RaceMachine {
                 death_count: deaths,
                 weapons: input.weapons,
                 debug_flags: self.debug_flags_seen,
+                boss_phase: relay_music::phase(self.relay_music_watch(), input.music_watch),
             });
             self.last_status_update = now;
         }
@@ -7268,6 +7299,7 @@ mod tests {
             position: None,
             flag_reads: reads,
             weapons: [None, None],
+            music_watch: [None, None],
             flag_reader_ok: None,
             relay_key_down: false,
             relay_key_cancel: false,
@@ -24187,5 +24219,86 @@ mod tests {
         m.wrong_save = false;
         let fx = go(&mut m, t0, at + 3_100, roundtable());
         assert_eq!(music_fx(&fx), [&music(MUSIC, true)]);
+    }
+
+    // ------------------------------------------------------------------
+    // Boss music: the holder reports its fight's phase
+    // ------------------------------------------------------------------
+
+    const WATCH_1: u32 = 10_002_802;
+    const WATCH_2: u32 = 10_002_803;
+
+    /// `relay_info(role)` naming `flags` as the fight's flags to read.
+    fn watch_info(role: &str, flags: &[u32]) -> RelayInfo {
+        let mut info = relay_info(role);
+        info.music_watch_flags = flags.to_vec();
+        info
+    }
+
+    /// `go`'s frame, the shell having read the watch flags as `reads`.
+    fn go_reading(
+        m: &mut RaceMachine,
+        t0: Instant,
+        at: u64,
+        reads: [Option<bool>; 2],
+    ) -> Vec<Effect> {
+        let mut input = tick_in(go_snapshot(at, Some(IN_ZONE)), true, None);
+        input.music_watch = reads;
+        m.tick(input, t0 + ms(at))
+    }
+
+    /// The `boss_phase` of the frame's status update, if one went out.
+    fn sent_phase(fx: &[Effect]) -> Option<u8> {
+        fx.iter().find_map(|e| match e {
+            Effect::SendStatusUpdate { boss_phase, .. } => Some(*boss_phase),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn a_holder_reports_the_phase_its_watch_flags_read() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("holder", t0);
+        update(&mut m, watch_info("holder", &[WATCH_1, WATCH_2]), t0, 50);
+        let (t, f) = (Some(true), Some(false));
+        assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_100, [t, f])), Some(1));
+        // Between two reports nothing is read, and nothing is sent.
+        assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_600, [t, t])), None);
+        assert_eq!(sent_phase(&go_reading(&mut m, t0, 2_200, [t, t])), Some(2));
+    }
+
+    #[test]
+    fn unread_flags_and_no_watch_flag_report_no_phase() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("holder", t0);
+        update(&mut m, watch_info("holder", &[WATCH_1, WATCH_2]), t0, 50);
+        assert_eq!(
+            sent_phase(&go_reading(&mut m, t0, 1_100, [None, None])),
+            Some(0)
+        );
+        // No flag named (a server older than protocol 1.20, no fight on):
+        // the shell reads nothing, and reads made anyway count for nothing.
+        let mut m = relay_machine("holder", t0);
+        update(&mut m, relay_info("holder"), t0, 50);
+        assert_eq!(m.relay_music_watch(), [0, 0]);
+        let t = Some(true);
+        assert_eq!(sent_phase(&go_reading(&mut m, t0, 1_100, [t, t])), Some(0));
+    }
+
+    #[test]
+    fn only_a_live_holder_names_flags_to_read() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("waiting", t0);
+        update(&mut m, watch_info("waiting", &[WATCH_1, WATCH_2]), t0, 50);
+        assert_eq!(m.relay_music_watch(), [0, 0]);
+
+        let mut m = relay_machine("holder", t0);
+        update(&mut m, watch_info("holder", &[WATCH_1, WATCH_2]), t0, 50);
+        assert_eq!(m.relay_music_watch(), [WATCH_1, WATCH_2]);
+        // The team finished, the update still naming the flags.
+        let mut over = relay_info_with("holder", "finished");
+        over.music_watch_flags = vec![WATCH_1, WATCH_2];
+        update(&mut m, over, t0, 100);
+        assert_eq!(m.relay_music_watch(), [0, 0]);
     }
 }

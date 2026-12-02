@@ -253,6 +253,25 @@ impl Default for KeyBindings {
     }
 }
 
+/// Relay race settings: the player's profile settings, written by the server
+/// into each generated config. Inert on any other race.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RelaySettings {
+    /// While waiting at the Roundtable Hold, hear the boss music of the fight
+    /// the team's holder is in (default: on, also when the key or the table
+    /// is missing)
+    #[serde(default = "default_enabled")]
+    pub boss_music: bool,
+}
+
+impl Default for RelaySettings {
+    fn default() -> Self {
+        Self {
+            boss_music: default_enabled(),
+        }
+    }
+}
+
 /// Main config structure
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct RaceConfig {
@@ -262,6 +281,8 @@ pub struct RaceConfig {
     pub overlay: OverlaySettings,
     #[serde(default)]
     pub keybindings: KeyBindings,
+    #[serde(default)]
+    pub relay: RelaySettings,
 }
 
 impl RaceConfig {

@@ -563,6 +563,7 @@ impl RaceTracker {
                 .as_ref()
                 .map(|hotkey| hotkey.label()),
         );
+        machine.set_relay_boss_music(config.relay.boss_music);
 
         info!("RaceTracker initialized");
 
@@ -807,16 +808,28 @@ impl RaceTracker {
         // Weapons: read only when a status_update may fire this frame.
         // Skip the read during loading screens (position unreadable): ChrAsm
         // may hold stale or in-flight values while the player struct is being
-        // repopulated.
-        let weapons = if connected
+        // repopulated. A relay holder's fight flags are read with them, for
+        // the same report; nothing when the machine names none.
+        let (weapons, music_watch) = if connected
             && snapshot.position_readable
             && self
                 .machine
                 .wants_status_update(now, snapshot.igt_ms.unwrap_or(0))
         {
-            self.game_state.read_equipped_weapons()
+            let watch = self.machine.relay_music_watch();
+            let music_watch = if watch == [0, 0] {
+                [None, None]
+            } else {
+                profile_span!("relay_music_watch");
+                watch.map(|flag| {
+                    (flag != 0)
+                        .then(|| self.event_flag_reader.is_flag_set(flag))
+                        .flatten()
+                })
+            };
+            (self.game_state.read_equipped_weapons(), music_watch)
         } else {
-            [None, None]
+            ([None, None], [None, None])
         };
 
         let loaded = snapshot.position_readable;
@@ -839,6 +852,7 @@ impl RaceTracker {
             position,
             flag_reads,
             weapons,
+            music_watch,
             flag_reader_ok,
             relay_key_down,
             relay_key_cancel,
@@ -1019,9 +1033,15 @@ impl RaceTracker {
                     death_count,
                     weapons,
                     debug_flags,
+                    boss_phase,
                 } => {
-                    self.ws_client
-                        .send_status_update(igt_ms, death_count, weapons, debug_flags);
+                    self.ws_client.send_status_update(
+                        igt_ms,
+                        death_count,
+                        weapons,
+                        debug_flags,
+                        boss_phase,
+                    );
                 }
                 Effect::SendEventFlag {
                     flag_id,

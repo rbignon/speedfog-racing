@@ -40,12 +40,18 @@ pub enum ClientMessage {
     ///
     /// `debug_flags` lists the wire names (`core::debug_flags`) of the game
     /// debug flags seen since the race start; omitted when empty.
+    ///
+    /// `boss_phase` (1.20) is how many of a relay holder's
+    /// `RelayInfo.music_watch_flags` read raised, counted from the first
+    /// (`relay_music::phase`); omitted when 0.
     StatusUpdate {
         igt_ms: u32,
         death_count: u32,
         weapons: [Option<i32>; 2],
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         debug_flags: Vec<String>,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        boss_phase: u8,
     },
     /// EMEVD event flag triggered (fog gate traversal or boss kill)
     EventFlag {
@@ -371,6 +377,10 @@ fn default_qty() -> u32 {
 
 fn is_false(v: &bool) -> bool {
     !*v
+}
+
+fn is_zero(v: &u8) -> bool {
+    *v == 0
 }
 
 fn default_quit_out_penalty_ms() -> u32 {
@@ -910,6 +920,7 @@ mod tests {
             death_count: 5,
             weapons: [Some(2000025), None],
             debug_flags: vec![],
+            boss_phase: 0,
         };
         let json = serde_json::to_string(&msg).unwrap();
         assert!(json.contains(r#""type":"status_update""#));
@@ -2101,6 +2112,7 @@ mod tests {
             death_count: 0,
             weapons: [None, None],
             debug_flags: vec![],
+            boss_phase: 0,
         };
         let json = serde_json::to_string(&clean).unwrap();
         assert!(!json.contains("debug_flags"), "omitted when empty: {json}");
@@ -2110,9 +2122,25 @@ mod tests {
             death_count: 0,
             weapons: [None, None],
             debug_flags: vec!["one_shot".to_string()],
+            boss_phase: 0,
         };
         let json = serde_json::to_string(&flagged).unwrap();
         assert!(json.contains(r#""debug_flags":["one_shot"]"#), "{json}");
+    }
+
+    #[test]
+    fn status_update_writes_a_boss_phase_above_zero_only() {
+        let report = |boss_phase| ClientMessage::StatusUpdate {
+            igt_ms: 1,
+            death_count: 0,
+            weapons: [None, None],
+            debug_flags: vec![],
+            boss_phase,
+        };
+        let json = serde_json::to_string(&report(0)).unwrap();
+        assert!(!json.contains("boss_phase"), "omitted at 0: {json}");
+        let json = serde_json::to_string(&report(2)).unwrap();
+        assert!(json.contains(r#""boss_phase":2"#), "{json}");
     }
 
     #[test]

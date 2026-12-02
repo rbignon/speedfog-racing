@@ -36,6 +36,8 @@ pub enum OutgoingMessage {
         weapons: [Option<i32>; 2],
         /// Cumulative debug-flag mask, turned into wire names on this thread.
         debug_flags: u32,
+        /// A relay holder's fight phase, 0 for none.
+        boss_phase: u8,
     },
     EventFlag {
         flag_id: u32,
@@ -186,6 +188,7 @@ impl RaceWebSocketClient {
         death_count: u32,
         weapons: [Option<i32>; 2],
         debug_flags: u32,
+        boss_phase: u8,
     ) {
         if let Some(tx) = &self.tx {
             if let Err(e) = tx.try_send(OutgoingMessage::StatusUpdate {
@@ -193,6 +196,7 @@ impl RaceWebSocketClient {
                 death_count,
                 weapons,
                 debug_flags,
+                boss_phase,
             }) {
                 warn!("[WS] Failed to queue message: {}", e);
             }
@@ -676,12 +680,14 @@ fn message_loop(
                 death_count,
                 weapons,
                 debug_flags,
+                boss_phase,
             }) => {
                 let msg = ClientMessage::StatusUpdate {
                     igt_ms,
                     death_count,
                     weapons,
                     debug_flags: crate::core::debug_flags::names(debug_flags),
+                    boss_phase,
                 };
                 let json = serde_json::to_string(&msg).map_err(|e| e.to_string())?;
                 socket
