@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// backward-compatible addition worth signalling -> minor + 1; otherwise
 /// unchanged. Keep in sync with PROTOCOL_VERSION in
 /// server/speedfog_racing/websocket/schemas.py and docs/PROTOCOL.md.
-pub const PROTOCOL_VERSION: &str = "1.19";
+pub const PROTOCOL_VERSION: &str = "1.20";
 
 // =============================================================================
 // CLIENT -> SERVER MESSAGES
@@ -663,6 +663,15 @@ pub struct RelayInfo {
     /// Whether the member is bound to the character of their token.
     #[serde(default)]
     pub bound: bool,
+    /// The game flags a waiting mod holds raised while the runner waits (the
+    /// boss music of the holder's fight). Empty when the seed has none, and
+    /// absent from an older server.
+    #[serde(default)]
+    pub music_flags: Vec<u32>,
+    /// The game flags a holder's mod reads to report the phase of its fight.
+    /// Empty when none is named, and absent from an older server.
+    #[serde(default)]
+    pub music_watch_flags: Vec<u32>,
 }
 
 /// One item of a relay loot entry.
@@ -2880,6 +2889,28 @@ mod tests {
         assert!(relay.holder_id.is_none());
         assert_eq!(relay.baton_free_in_s, Some(0));
         assert_eq!(relay.zone_name.as_deref(), Some("Chapel of Anticipation"));
+    }
+
+    #[test]
+    fn relay_info_reads_the_music_lists_and_none_from_a_1_19_server() {
+        let parse = |json: &str| {
+            let msg: ServerMessage =
+                serde_json::from_str(&format!(r#"{{"type":"relay_update","relay":{json}}}"#))
+                    .unwrap();
+            let ServerMessage::RelayUpdate { relay } = msg else {
+                panic!()
+            };
+            relay
+        };
+        // A 1.19 server sends neither list.
+        let old = parse(RELAY_INFO);
+        assert!(old.music_flags.is_empty() && old.music_watch_flags.is_empty());
+        let new = parse(&RELAY_INFO.replace(
+            r#""token_bits":24}"#,
+            r#""token_bits":24},"music_flags":[1050292000,1050292900],"music_watch_flags":[10002802]"#,
+        ));
+        assert_eq!(new.music_flags, vec![1050292000, 1050292900]);
+        assert_eq!(new.music_watch_flags, vec![10002802]);
     }
 
     #[test]
