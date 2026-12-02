@@ -47,12 +47,14 @@ from speedfog_racing.services.relay import (
     RELAY_TAKE_FREE_ATTEMPTS,
     RELAY_TAKE_RETRY_S,
     RELAY_TAKE_TIMEOUT_S,
+    FightPhase,
     RelayRefusal,
     RelayTeamRow,
     apply_member_out,
     baton_free_in_s,
     baton_is_free,
     copy_team_result,
+    fight_phase,
     holds_baton,
     is_active_member,
     leaderboard_entries,
@@ -63,6 +65,7 @@ from speedfog_racing.services.relay import (
     relay_warp_flag,
     team_cap,
     team_defeat_flags,
+    team_fight,
     team_loot,
 )
 from speedfog_racing.websocket.handler import extract_boss_flags, is_igt_plausible
@@ -168,14 +171,34 @@ def build_relay_info(
     ready: Collection[uuid.UUID],
     now: datetime,
     graph_json: Mapping[str, Any] | None = None,
+    take_awaited: bool = False,
+    stored_phase: FightPhase | None = None,
 ) -> RelayInfo:
     """``me``'s view of ``team``. A holder is a holder only while the baton is
     not free: after a take nobody acknowledged, the nominal holder waits like
     the others and may take the baton back. ``token`` is ``me``'s own, once
-    their save is validated; no teammate's is ever listed."""
+    their save is validated; no teammate's is ever listed.
+
+    While the team's holder fights (``team_fight``; ``take_awaited``: a take
+    of the team's baton awaits its ``relay_taken``), ``me`` waiting and still
+    in the race gets ``music_flags``, the theme's flag and the heat flags of
+    the fight's phase (``fight_phase`` of ``stored_phase``), and the holder
+    gets ``music_watch_flags``, the boss's heat-up flags."""
     cap = team_cap(total_layers, members)
     holder_online = team.holder_id is not None and team.holder_id in connected
     is_holder = holds_baton(team, me.id)
+    fight = (
+        team_fight(team, graph_json, holder_connected=holder_online, take_awaited=take_awaited)
+        if graph_json is not None
+        else None
+    )
+    music_flags: list[int] = []
+    music_watch_flags: list[int] = []
+    if fight is not None and is_holder:
+        music_watch_flags = list(fight.entry.heat_up_flags)
+    elif fight is not None and me.status not in TERMINAL_PARTICIPANT_STATUSES:
+        phase = fight_phase(stored_phase, team, fight)
+        music_flags = [fight.entry.flag, *fight.heat_flags[:phase]]
     return RelayInfo(
         team_id=str(team.id),
         team_name=team.name,
@@ -191,6 +214,8 @@ def build_relay_info(
         flags=RelayFlags(**flags),
         token=me.relay_token if me.relay_validated else None,
         bound=me.relay_bound,
+        music_flags=music_flags,
+        music_watch_flags=music_watch_flags,
     )
 
 
@@ -235,6 +260,8 @@ async def send_row_relay_updates(
         return
     connected = set(room.mods.keys())
     now = datetime.now(UTC)
+    pending = room.relay_pending.get(row.team.id)
+    take_awaited = pending is not None and pending.phase == "take"
     for member in row.members:
         if member.id not in connected or (to is not None and member.id not in to):
             continue
@@ -248,6 +275,7 @@ async def send_row_relay_updates(
             ready=room.relay_ready,
             now=now,
             graph_json=graph,
+            take_awaited=take_awaited,
         )
         await room.send_to_mod(member.id, RelayUpdateMessage(relay=info).model_dump_json())
 

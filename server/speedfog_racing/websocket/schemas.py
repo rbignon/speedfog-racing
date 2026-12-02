@@ -23,7 +23,7 @@ from speedfog_racing.services.relay import RELAY_TOKEN_MAX
 # breaking change -> major + 1 (minor resets to 0); backward-compatible
 # addition worth signalling -> minor + 1; otherwise unchanged. Keep in sync
 # with PROTOCOL_VERSION in mod/src/core/protocol.rs and docs/PROTOCOL.md.
-PROTOCOL_VERSION = "1.19"
+PROTOCOL_VERSION = "1.20"
 
 # Oldest protocol a ranked solo session (Speedrun, Set Seed mode) accepts at
 # auth: from 1.9 the mod reads and reports debug flags in a solo session
@@ -247,6 +247,13 @@ class RelayInfo(BaseModel):
     # wrote that token into the save (relay_bound).
     token: int | None = None
     bound: bool = False
+    # Boss music (protocol 1.20), while the team's holder fights a boss the
+    # seed has music for: to a member who waits and is still in the race, the
+    # flags its mod keeps raised (the theme's flag, then the heat flags of the
+    # fight's phase); to the holder, the boss's heat-up flags its mod reads to
+    # report that phase. Both empty otherwise.
+    music_flags: list[int] = Field(default_factory=list)
+    music_watch_flags: list[int] = Field(default_factory=list)
 
 
 class ParticipantInfo(BaseModel):

@@ -409,6 +409,68 @@ def team_defeat_flags(
     return sorted(flags)
 
 
+@dataclass(frozen=True)
+class Fight:
+    """The boss fight a team's holder is in."""
+
+    defeat_flag: int
+    entry: MusicEntry
+    heat_flags: tuple[int, int]
+
+
+@dataclass(frozen=True)
+class FightPhase:
+    """The phase of a fight, as the holder last reported it."""
+
+    defeat_flag: int
+    holder_id: UUID
+    phase: int
+
+
+def team_fight(
+    team: RelayTeam, graph_json: Mapping[str, Any], *, holder_connected: bool, take_awaited: bool
+) -> Fight | None:
+    """The boss fight ``team``'s holder is in, or None when no fight is on.
+
+    A fight is on when the team plays; its baton is held by a connected holder
+    (a holder, the baton not free, no take awaited: between a flip and its
+    ``relay_taken`` nobody fights); its current zone is a node whose defeat
+    flag the team's history does not mark killed (``team_defeat_flags``); and
+    the seed's music table has that flag. The checks on the team row come
+    first and the table last, so it is only parsed while a holder stands in an
+    undefeated boss node.
+    """
+    if team.status != ParticipantStatus.PLAYING:
+        return None
+    if team.holder_id is None or team.baton_free or not holder_connected or take_awaited:
+        return None
+    nodes = graph_json.get("nodes")
+    node = nodes.get(team.current_zone) if isinstance(nodes, dict) else None
+    flag = node.get("defeat_flag") if isinstance(node, dict) else None
+    if not isinstance(flag, int) or isinstance(flag, bool):
+        return None
+    if flag in team_defeat_flags(graph_json, team.zone_history):
+        return None
+    music = relay_music(graph_json)
+    if music is None or flag not in music.bosses:
+        return None
+    return Fight(defeat_flag=flag, entry=music.bosses[flag], heat_flags=music.heat_flags)
+
+
+def fight_phase(stored: FightPhase | None, team: RelayTeam, fight: Fight) -> int:
+    """The phase of ``fight``: ``stored`` when it names this fight's boss and
+    ``team``'s holder, kept between 0 and the boss's heat-up flags; 0
+    otherwise (another fight, or another holder, starts at the first
+    movement)."""
+    if (
+        stored is None
+        or stored.defeat_flag != fight.defeat_flag
+        or stored.holder_id != team.holder_id
+    ):
+        return 0
+    return max(0, min(stored.phase, len(fight.entry.heat_up_flags)))
+
+
 def loot_entry(graph_json: Mapping[str, Any], flag: int) -> "RelayLootEntry | None":
     """What the boss whose defeat flag is ``flag`` gives: the seed's relay
     ``loot`` entry for it (keyed by the flag as a decimal string), or None.

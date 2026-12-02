@@ -530,6 +530,7 @@ class RaceModHandler(BaseModHandler["Participant"]):  # type: ignore[type-var]
             (p for p in race.participants if p.relay_team_id == team.id),
             key=lambda p: p.created_at,
         )
+        pending = room.relay_pending.get(team.id) if room else None
         return build_relay_info(
             team,
             members,
@@ -541,6 +542,7 @@ class RaceModHandler(BaseModHandler["Participant"]):  # type: ignore[type-var]
             ready=room.relay_ready - {participant.id} if room else (),
             now=datetime.now(UTC),
             graph_json=graph,
+            take_awaited=pending is not None and pending.phase == "take",
         )
 
     # ------------------------------------------------------------------

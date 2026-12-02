@@ -218,6 +218,7 @@ What a mod is told about its team lives in `RelayInfo` (`websocket/race/relay.py
 - `gates_locked`: a holder whose `relay_zones` reached the team's cap.
 - `zone_name`: the node of `entry_flag_id` in the graph's `event_map`, else the start node.
 - `token`, `bound`: the receiving member's own save token (null until their save is validated) and whether their mod confirmed writing it ("One character per member").
+- `music_flags`, `music_watch_flags` (protocol 1.20): the boss music flags the receiving member's mod raises or reads while the team's holder fights a boss ("Boss music" under "Baton").
 - Readiness: `RaceRoom.relay_ready` holds the members loaded at the Roundtable Hold with their lock raised. Leaderboard rows and `RelayInfo.members` both read it (`ready` is false for a member whose mod is not connected). It goes with the member's current socket: a disconnect, an eviction after a failed send or a replacement by a newer socket drops the member from it, and the mod sends `relay_ready` again after every `auth_ok`.
 
 ### Operations
@@ -416,6 +417,56 @@ whether an entry is still to give (its `received_flag`), so an entry may reach a
 any number of times. The kill's sends run under `relay_section`, once the kill's
 session is closed and before its `relay_update` ("Ordering"); the catch-up runs under
 the `relay_lock` that `member_connection_changed` holds.
+
+### Boss music
+
+While the team's holder fights a boss, the members who wait hear that fight's music
+at the Roundtable Hold: their mods keep raised the flags of the seed's music table
+(`relay.music`, "Seeds") that the server lists for each of them in `RelayInfo`. The
+server decides; a mod holds up what it is told ("Boss music" under "Mod").
+
+A fight is on for a team (`team_fight` in `services/relay.py`) when all of these hold,
+checked in this order:
+
+1. The team is playing. A finish puts every team that has not finished out, so a
+   playing team only exists in a running race, and through the countdown its holder
+   is held at the start, whose node has no defeat flag.
+2. Its baton is held by a connected holder: the team has a holder, the baton is not
+   free, the holder's mod is connected, and no take is awaited (a `PendingHandoff` of
+   phase `take` in `RaceRoom.relay_pending`): between a flip and its `relay_taken`
+   nobody fights.
+3. The team's `current_zone` is a node with a `defeat_flag` that the team's history
+   does not mark killed (`team_defeat_flags`).
+4. The seed's music table (`relay_music`) has an entry for that flag.
+
+The table is read last, so it is only parsed while a holder stands in an undefeated
+boss node, never on the other updates of a race. A seed without a usable table (built
+before the table, or one that does not validate, "Seeds") has no fight: its races are
+silent. The final boss needs no case of its own: its kill finishes the team, which is
+then no longer playing.
+
+What each member is sent (`build_relay_info`), while a fight is on:
+
+- **A member who waits and is still in the race** (who does not hold the baton,
+  `holds_baton`, and whose own status is not terminal) gets `music_flags`: the boss's
+  theme flag, then the first of the table's two `heat_flags` when the fight's phase is
+  1 or more, then the second when it is 2. The phase is `fight_phase`'s: a stored
+  `FightPhase` counts only when it names this fight's defeat flag and the team's
+  current holder, kept between 0 and the boss's number of heat-up flags; it is 0
+  otherwise. The server stores no phase yet, so the list holds the theme flag alone.
+- **The holder** gets `music_watch_flags`: the boss's `heat_up_flags`, the game's own
+  flags that mark the fight's later movements, which its mod reads to report the phase.
+- **Everyone else** (a member who is out), and everyone when no fight is on, gets both
+  lists empty.
+
+No send is added for the music: the lists ride every `RelayInfo` already sent, in
+`auth_ok` and in each `relay_update`. That covers what starts or ends a fight: the
+gate into or out of a boss node, a counted kill, every baton move (a flip, a
+`relay_taken`, a take timer freeing the baton), every connection change (the holder's
+mod leaving or coming back), a member going out, and the team's finish. Both senders
+read an awaited take from the room's memory (`send_row_relay_updates`, and
+`_relay_info` for `auth_ok`, where a race with no room yet has none). Nothing is
+stored in the database, and no web client is sent the lists.
 
 ### One character per member
 

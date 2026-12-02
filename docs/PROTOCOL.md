@@ -124,7 +124,7 @@ Daily Seeds are regular `Race` rows with `daily_date IS NOT NULL`; the underlyin
 ## Protocol Version
 
 The mod-server wire protocol carries its own version, independent from
-release numbers. Current: **1.19**. It is defined in
+release numbers. Current: **1.20**. It is defined in
 `server/speedfog_racing/websocket/schemas.py` (`PROTOCOL_VERSION`) and
 `mod/src/core/protocol.rs` (`PROTOCOL_VERSION`), which must stay identical.
 
@@ -136,6 +136,7 @@ Bump rules:
 
 Version history:
 
+- **1.20** - relay boss music (graph.json 4.20): `RelayInfo.music_flags` (to a waiting member still in the race while the team's holder fights a boss the seed has music for, the flags its mod keeps raised: the theme's flag, then the heat flags of the fight's phase) and `RelayInfo.music_watch_flags` (to that holder, the boss's heat-up flags its mod reads), both empty by default; mod to server `status_update.boss_phase`, how many of those heat-up flags the holder's mod reads raised. A compatible addition: a relay race still accepts a 1.19 mod (`RELAY_MIN_PROTOCOL` stays 1.19), which ignores the two lists and never sends `boss_phase`.
 - **1.19** - relay races: `auth_ok.relay` (`RelayInfo | null`, the runner's team, role and the seed's relay flags; null on any other race), server to mod `relay_update`, `relay_release`, `relay_take`, `relay_refused` and `relay_loot`, mod to server `relay_ready`, `relay_handoff_request`, `relay_take_request`, `relay_state`, `relay_taken` and `relay_bound` (see [Relay messages](#relay-messages-relay-races)). A relay race refuses a mod below 1.19 at auth; every other race keeps accepting a 1.18 mod, which never sees the fields.
 - **1.18** - the Lightning slows and shrinks: `item_effect.effect.kind` gains `lightning {speffect_id, duration_ms, scale_pct}` (to every other runner: its SpEffect row forces a slow walk, `scale_pct` the size, both for `duration_ms`); the Mini and its `scale` use are gone, `scale` stays for the Giant. A race with items refuses a mod below 1.18 at auth: a 1.17 mod drops the unknown kind, so its runner would never be hit by a Lightning.
 - **1.17** - race items lot 4 (graph.json 4.14): `item_effect.effect.kind` gains `steal_talisman {talismans, roll, report_id}` (the Talisman Thief, to the victim; `talismans` is the seed's table, a list of `{id, flag}`, `roll` a random u32 picking among the talismans the victim wears), `talisman {talisman_id}` (to the thief, once the victim reported), `junk_weapon {weapon_id}` (to the victim) and `hunter {chr_id, npc_param_id, think_id, duration_ms, report_id}` (to the leader); new mod to server `item_report {report_id, landed, talisman_id}`, the outcome of a `steal_talisman` or `hunter` effect (`talisman_id` null unless a talisman was taken), which the server answers with an `item_effect` (`talisman`) or `item_notice`. A race with items refuses a mod below 1.17 at auth: a 1.16 mod knows none of the three effects.
@@ -712,7 +713,9 @@ Sent only on a relay race. `RelayInfo` is the one place a mod reads relay state:
     "token_bits": 24
   },
   "token": 9021457,
-  "bound": false
+  "bound": false,
+  "music_flags": [],
+  "music_watch_flags": [10002802]
 }
 ```
 
@@ -725,6 +728,8 @@ Sent only on a relay race. `RelayInfo` is the one place a mod reads relay state:
 - `flags`: the flags of the seed's `relay` block, every key but `warp_flag_count` and `loot` (a seed whose block lacks one of them, or holds one that is not an integer from 0 to 2^32 - 1, what the mod reads each into, is not a relay seed).
 - `token`: the receiving member's own save token, from 1 to 2^24 - 1 (`token_bits`), null until their save is validated (their first report after the start, the team's first holder included). Drawn once per validation and sent only to that member: no `members[]` entry carries a token. The mod writes it into the save and confirms with `relay_bound`.
 - `bound`: true once the server recorded the member's `relay_bound` with that token. A race reset clears both (`token` null, `bound` false). Server side in `docs/RELAY.md` ("One character per member").
+- `music_flags` (1.20): at most 3 flags the receiving member's mod keeps raised while a fight is on (the team plays, its baton is held by a connected holder whose take is not awaited, its current zone is a boss node whose boss it has not killed, and the seed's `relay.music` names that boss), for a member who does not hold the baton and is still in the race: the boss's theme flag, then the first of the seed's two heat flags when the fight's phase is 1 or 2, then the second when it is 2. Empty for the holder, for a member who is out, and when no fight is on.
+- `music_watch_flags` (1.20): at most 2 flags, to the holder while a fight is on: the boss's heat-up flags (first heat up, then second), which its mod reads to report the phase (`status_update.boss_phase`). Empty for every other member and when no fight is on. A mod reads either list absent (a server older than 1.20) as empty. Server side in `docs/RELAY.md` ("Boss music" under "Baton"), mod side in its "Boss music" under "Mod".
 
 | Message         | Fields                                                                                                                                       | When                                                                                                                                                                                                                                                                                                              |
 | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
