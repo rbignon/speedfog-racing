@@ -374,6 +374,7 @@ class TestRelayWarnings:
                 "relay: flag 1050290510 -> stormveil_1a2b (warp to region 10002800)",
                 "relay: 29 connection warp event(s)",
                 "relay: 36 graph warp(s) locked behind flag 1050290500",
+                "relay: music for 23 bosses, 12 themes",
                 # Information, not a defect: the game never awards that row.
                 "relay: boss 10000800: ItemLotParam_map[10000] left out, its flag 60110 is"
                 " raised at game start with a starting item, so the game never awards it",
@@ -397,6 +398,14 @@ class TestRelayWarnings:
         ]
         log = self._logged(["relay: 29 connection warp event(s)", *incomplete, "Done."])
         assert relay_warnings(log) == incomplete
+
+    def test_the_music_warnings_are_kept(self):
+        warnings = [
+            "Warning: relay: no boss music found for 99999800",
+            "Warning: relay: boss music of 1044360800 differs between two maps",
+        ]
+        log = self._logged(["relay: music for 23 bosses, 12 themes", *warnings])
+        assert relay_warnings(log) == warnings
 
     def test_a_relay_line_it_does_not_know_is_kept(self):
         # A line added to the generator since: shown rather than assumed harmless.

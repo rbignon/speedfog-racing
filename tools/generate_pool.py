@@ -154,7 +154,8 @@ class SeedResult(NamedTuple):
 
 # The lines the relay plugin prints on a build with nothing to report
 # (speedfog's docs/plugins/relay.md lists them): its count and "flag -> zone"
-# lines, and a lot row left out because its flag is up from the start.
+# lines, a lot row left out because its flag is up from the start, and the
+# count of bosses and themes of its boss music.
 _RELAY_INFO_LINE = re.compile(
     r"relay: (?:"
     r"Chapel and Roundtable fast travel gated by flag \d+"
@@ -163,6 +164,7 @@ _RELAY_INFO_LINE = re.compile(
     r"|\d+ graph warp\(s\) locked behind flag \d+"
     r"|loot of \d+ boss\(es\) written to .*"
     r"|boss \d+: .* left out, its flag \d+ is raised at game start .*"
+    r"|music for \d+ bosses, \d+ themes"
     r")"
 )
 
