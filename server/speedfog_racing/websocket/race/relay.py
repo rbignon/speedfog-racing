@@ -219,6 +219,35 @@ def build_relay_info(
     )
 
 
+def note_boss_phase(
+    room: "RaceRoom", team: RelayTeam, graph: Mapping[str, Any], raw: object
+) -> bool:
+    """Keep the phase ``team``'s holder reported (``status_update.boss_phase``,
+    ``raw``) in the room's memory (``RaceRoom.relay_fight_phase``), tied to the
+    fight it was read in; True when the phase the waiting members read
+    (``fight_phase``) changed.
+
+    The caller is the listened holder: connected, no take awaited. With no
+    fight (``team_fight``) the team's stored phase is dropped. Otherwise the
+    phase is ``raw`` when it is an integer that is no boolean, else 0 (left out
+    at 0, and never sent by a 1.19 mod), kept between 0 and the boss's heat-up
+    flags. A phase of 0 drops the stored one too rather than storing it (the
+    same for ``fight_phase``): only a phase above 0 is kept, so a holder's
+    report with no phase and nothing stored has nothing to decide."""
+    fight = team_fight(team, graph, holder_connected=True, take_awaited=False)
+    if fight is None or team.holder_id is None:
+        room.relay_fight_phase.pop(team.id, None)
+        return False
+    reported = raw if isinstance(raw, int) and not isinstance(raw, bool) else 0
+    phase = max(0, min(reported, len(fight.entry.heat_up_flags)))
+    before = fight_phase(room.relay_fight_phase.get(team.id), team, fight)
+    if phase == 0:
+        room.relay_fight_phase.pop(team.id, None)
+    else:
+        room.relay_fight_phase[team.id] = FightPhase(fight.defeat_flag, team.holder_id, phase)
+    return phase != before
+
+
 async def send_relay_updates(
     session_maker: async_sessionmaker[AsyncSession],
     race_id: uuid.UUID,
@@ -262,6 +291,7 @@ async def send_row_relay_updates(
     now = datetime.now(UTC)
     pending = room.relay_pending.get(row.team.id)
     take_awaited = pending is not None and pending.phase == "take"
+    stored_phase = room.relay_fight_phase.get(row.team.id)
     for member in row.members:
         if member.id not in connected or (to is not None and member.id not in to):
             continue
@@ -276,6 +306,7 @@ async def send_row_relay_updates(
             now=now,
             graph_json=graph,
             take_awaited=take_awaited,
+            stored_phase=stored_phase,
         )
         await room.send_to_mod(member.id, RelayUpdateMessage(relay=info).model_dump_json())
 

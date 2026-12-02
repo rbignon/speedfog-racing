@@ -92,6 +92,11 @@ class StatusUpdateMessage(BaseModel):
     # (cheat detection, see services/debug_flags.py). Omitted when empty and
     # by pre-1.5 mods.
     debug_flags: list[str] | None = None
+    # Relay races, the holder: how many of its RelayInfo.music_watch_flags the
+    # mod reads raised, counted from the first (0 to 2). Omitted when 0 and by
+    # pre-1.20 mods. The relay handler reads it from the raw message, so a
+    # malformed value counts as 0 and never drops the update.
+    boss_phase: int | None = None
 
 
 class EventFlagMessage(BaseModel):

@@ -543,6 +543,7 @@ class RaceModHandler(BaseModHandler["Participant"]):  # type: ignore[type-var]
             now=datetime.now(UTC),
             graph_json=graph,
             take_awaited=pending is not None and pending.phase == "take",
+            stored_phase=room.relay_fight_phase.get(team.id) if room else None,
         )
 
     # ------------------------------------------------------------------

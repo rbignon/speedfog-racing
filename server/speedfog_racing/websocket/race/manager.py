@@ -21,7 +21,7 @@ from speedfog_racing.services.chat_access import (
 from speedfog_racing.services.debug_flags import can_see_debug_flags
 from speedfog_racing.services.layer_service import get_layer_for_node, get_tier_for_node
 from speedfog_racing.services.race_items import PendingReport
-from speedfog_racing.services.relay import RelayTeamRow, holds_baton
+from speedfog_racing.services.relay import FightPhase, RelayTeamRow, holds_baton
 from speedfog_racing.services.twitch_live import twitch_live_service
 from speedfog_racing.websocket.handler import close_evicted
 from speedfog_racing.websocket.race.projection import (
@@ -117,6 +117,13 @@ class RaceRoom:
     relay_ready: set[uuid.UUID] = field(default_factory=set, repr=False, compare=False)
     # team_id -> the handoff awaiting its answer or its acknowledgement.
     relay_pending: dict[uuid.UUID, PendingHandoff] = field(
+        default_factory=dict, repr=False, compare=False
+    )
+    # team_id -> the phase, above 0, of the boss fight its holder is in, from
+    # the holder's last `status_update` (`note_boss_phase`, one synchronous
+    # step, so no lock); a team in its first movement has no entry. In memory
+    # only: the holder's next report restores it.
+    relay_fight_phase: dict[uuid.UUID, FightPhase] = field(
         default_factory=dict, repr=False, compare=False
     )
 
@@ -512,7 +519,8 @@ class ConnectionManager:
 
     async def close_room(self, race_id: uuid.UUID, code: int = 1000, reason: str = "") -> None:
         """Close all WebSocket connections in a room and remove it, stopping its
-        relay take timers (a reset or a deletion ends every handoff in flight)."""
+        relay take timers (a reset or a deletion ends every handoff in flight)
+        and forgetting its fights' phases."""
         room = self.rooms.pop(race_id, None)
         if not room:
             return
@@ -521,6 +529,7 @@ class ConnectionManager:
             if pending.timer is not None and not pending.timer.done():
                 pending.timer.cancel()
         room.relay_pending.clear()
+        room.relay_fight_phase.clear()
 
         for mod_conn in room.mods.values():
             try:

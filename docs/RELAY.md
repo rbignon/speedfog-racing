@@ -450,23 +450,54 @@ What each member is sent (`build_relay_info`), while a fight is on:
 - **A member who waits and is still in the race** (who does not hold the baton,
   `holds_baton`, and whose own status is not terminal) gets `music_flags`: the boss's
   theme flag, then the first of the table's two `heat_flags` when the fight's phase is
-  1 or more, then the second when it is 2. The phase is `fight_phase`'s: a stored
-  `FightPhase` counts only when it names this fight's defeat flag and the team's
-  current holder, kept between 0 and the boss's number of heat-up flags; it is 0
-  otherwise. The server stores no phase yet, so the list holds the theme flag alone.
+  1 or more, then the second when it is 2. The phase is `fight_phase`'s, from the
+  phase stored for the team (below): it counts only when it names this fight's defeat
+  flag and the team's current holder, kept between 0 and the boss's number of heat-up
+  flags; it is 0 otherwise.
 - **The holder** gets `music_watch_flags`: the boss's `heat_up_flags`, the game's own
   flags that mark the fight's later movements, which its mod reads to report the phase.
 - **Everyone else** (a member who is out), and everyone when no fight is on, gets both
   lists empty.
 
-No send is added for the music: the lists ride every `RelayInfo` already sent, in
-`auth_ok` and in each `relay_update`. That covers what starts or ends a fight: the
-gate into or out of a boss node, a counted kill, every baton move (a flip, a
-`relay_taken`, a take timer freeing the baton), every connection change (the holder's
-mod leaving or coming back), a member going out, and the team's finish. Both senders
-read an awaited take from the room's memory (`send_row_relay_updates`, and
-`_relay_info` for `auth_ok`, where a race with no room yet has none). Nothing is
-stored in the database, and no web client is sent the lists.
+The fight's phase comes from the holder's mod: each of its `status_update`s carries
+`boss_phase`, how many of its `music_watch_flags` it reads raised, counted from the
+first (left out at 0). The server hears it from the member whose progress it applies
+(`_listened`: the holder, past the `relay_taken` of a baton just received), never from
+a waiting member nor from a receiver whose take is awaited. Inside the report's gate,
+and only when there is something to decide (the report's `boss_phase` is an integer
+above 0, or the room holds a phase for the team), the team's status, zone and history,
+which the fight is judged on and the gate's light read leaves out, are read again, and
+`note_boss_phase` (`websocket/race/relay.py`) reads the team's fight. With none it
+drops the team's stored phase. Otherwise it takes `boss_phase` when it is an integer
+that is no boolean, else 0, and keeps it between 0 and the boss's number of heat-up
+flags: a phase above 0 is stored in the room's memory (`RaceRoom.relay_fight_phase`,
+by team) as a `FightPhase` tied to the fight it was read in, the boss's defeat flag and
+the holder who reported it, and a phase of 0 drops the team's entry instead. So the
+ordinary report, with no phase and none stored, costs nothing beyond the gate's read,
+and an entry lives only while a fight is past its first movement, until the holder's
+next report that finds the phase back at 0 or no fight. When the phase the waiting
+members read changes, the team gets a `relay_update`, sent once the report's session
+is closed, under `relay_section` ("Ordering"); the same phase again sends nothing.
+
+A kill (no fight then), a change of the team's zone (another boss's defeat flag, or no
+fight) and a change of holder (a phase stored by another holder counts 0) return the
+fight to its first movement until the holder's mod reports again; that report replaces
+the stale entry, or drops it when it carries no phase. A holder who dies reloads the
+arena, the game lowers the heat-up flags, and the next report reads 0. A 1.19 holder
+never sends `boss_phase`: its fights stay in their first movement, which is never an
+error, and its reports never read more than the gate's read. The room's memory goes
+with the room, and `close_room` (a reset, a deletion) clears it; after a server
+restart, the holder's next report restores the phase.
+
+Besides the phase, no send is added for the music: the lists ride every `RelayInfo`
+already sent, in `auth_ok` and in each `relay_update`. That covers what starts or ends
+a fight: the gate into or out of a boss node, a counted kill, every baton move (a flip,
+a `relay_taken`, a take timer freeing the baton), every connection change (the
+holder's mod leaving or coming back), a member going out, and the team's finish. Both
+senders read an awaited take and the stored phase from the room's memory
+(`send_row_relay_updates`, and `_relay_info` for `auth_ok`, where a race with no room
+yet has neither). Nothing is stored in the database, and no web client is sent the
+lists.
 
 ### One character per member
 
@@ -517,9 +548,10 @@ the member's team id, without a lock, and `confirm_bound` writes the member's ro
 alone. The committing loads of the progress messages take the same row lock ("Progress and guards"), so a flip and a progress write of one team are
 ordered by the database. The lock order is always `relay_lock`, then the team row.
 The `relay_update` a progress message triggers (a teammate's first validation, the
-team's first report, a gate, a counted kill) is read and sent under `relay_section`
-too, once the message's own session is closed (so that order holds), as a flip's
-updates are: an update read before a flip's commit can therefore never reach a mod
+team's first report, a gate, a counted kill, a change of a fight's phase) is read and
+sent under `relay_section` too, once the message's own session is closed (so that
+order holds), as a flip's updates are: an update read before a flip's commit can
+therefore never reach a mod
 after the flip's `relay_take`, where it would name the giver as holder and make the
 receiver's mod give the take up. The lock is one per race, so it now also serializes
 the progress updates of every team of the race: a member socket that stalls (each send
@@ -608,7 +640,10 @@ carry every team's history. No progress load reads `character_state` (deferred).
 - **Gate.** Only the runner who holds the baton is listened to (`holds_baton`: the
   holder while the baton is not free, the rule of `RelayInfo.role`). A `status_update`
   is first judged on a light, lock-free read of the team's baton (every member reports
-  about once a second); the holder's then goes through the shared handler, whose load
+  about once a second); the holder's `boss_phase` is noted there, the team's status,
+  zone and history read again only when the report names a phase above 0 or the room
+  holds one for the team (Baton, "Boss music"), and the holder's report then goes
+  through the shared handler, whose load
   row-locks the team (`SELECT ... FOR UPDATE`) and checks the baton again before it
   commits. An `event_flag` or a `zone_query` is decided the same way: a runner the
   gate does not hear is acknowledged on the lock-free read (with the race's condition

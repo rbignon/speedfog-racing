@@ -65,6 +65,7 @@ from speedfog_racing.websocket.race.relay import (
     confirm_taken,
     finish_team,
     member_connection_changed,
+    note_boss_phase,
     relay_section,
     request_handoff,
     request_take,
@@ -279,10 +280,12 @@ class RelayModHandler(RaceModHandler):
     # ------------------------------------------------------------------
     async def _handle_status_update(self, msg: dict[str, Any]) -> None:
         """The holder's report goes to the team, its death counter turned into
-        the team's; anyone else's only runs that member's fresh-save gate and
-        keeps their own death counter."""
+        the team's, and its ``boss_phase`` becomes the fight's phase
+        (``note_boss_phase``), a change sent to the team; anyone else's only
+        runs that member's fresh-save gate and keeps their own death counter."""
         holder = False
         validated = False
+        phase_moved = False
         reported: int | None = None
         async with self.session_maker() as db:
             gate = await self._read_gate(db)
@@ -299,6 +302,28 @@ class RelayModHandler(RaceModHandler):
                         **msg,
                         "death_count": max(0, team.death_count + reported - member.death_count),
                     }
+                graph = self._cached_graph_json
+                room = manager.get_room(self._race_id)
+                raw_phase = msg.get("boss_phase")
+                # Only a report naming a phase, or one that may end the phase
+                # stored, has something to decide: the ordinary report (no
+                # phase, none stored) reads nothing more.
+                if (
+                    graph is not None
+                    and room is not None
+                    and (
+                        (
+                            isinstance(raw_phase, int)
+                            and not isinstance(raw_phase, bool)
+                            and raw_phase > 0
+                        )
+                        or team.id in room.relay_fight_phase
+                    )
+                ):
+                    # What the fight is judged on, which the gate's light read
+                    # leaves out.
+                    await db.refresh(team, ["status", "current_zone", "zone_history"])
+                    phase_moved = note_boss_phase(room, team, graph, raw_phase)
             else:
                 validated = await self._validate_member(db, member, race, msg)
                 stored = await self._store_own_deaths(db, member, msg)
@@ -306,7 +331,7 @@ class RelayModHandler(RaceModHandler):
                     await db.commit()
             team_id = team.id
 
-        if validated:
+        if validated or phase_moved:
             # Under the relay section, as the baton operations send: an update
             # read before a flip's commit and sent after its relay_take would
             # name the giver, and the receiver's mod would give the take up.

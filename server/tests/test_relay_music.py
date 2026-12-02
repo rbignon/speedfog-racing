@@ -3,8 +3,10 @@ the flags each member's ``RelayInfo`` lists while the team's holder fights."""
 
 from datetime import UTC, datetime
 from typing import Any
+from uuid import UUID
 
 import pytest
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from speedfog_racing.models import Participant, ParticipantStatus, RelayTeam
 from speedfog_racing.services import relay as relay_service
@@ -16,6 +18,7 @@ from speedfog_racing.services.relay import (
     seed_has_relay,
     team_fight,
 )
+from speedfog_racing.websocket.race.manager import manager
 from speedfog_racing.websocket.race.relay import build_relay_info
 from speedfog_racing.websocket.schemas import RelayInfo
 from tests import test_integration as _integration
@@ -23,6 +26,7 @@ from tests.relay_fixtures import (
     BOSS_FLAG,
     BOSS_NODE,
     FINAL_BOSS_FLAG,
+    FINAL_HEAT_UP_FLAGS,
     FINAL_MUSIC_FLAG,
     FINAL_NODE,
     FOG_FLAG,
@@ -32,8 +36,11 @@ from tests.relay_fixtures import (
     PLAIN_NODE,
     PROGRESS_TOTAL_LAYERS,
     RELAY_BLOCK,
+    SECOND_FOG_FLAG,
     START_NODE,
+    THIRD_FOG_FLAG,
     RelayModClient,
+    barrier,
     make_receiver,
     member_view,
     pass_gate,
@@ -58,7 +65,7 @@ def test_the_music_table_reads_the_bosses_by_defeat_flag():
     music = relay_music({"relay": RELAY_BLOCK})
     assert music is not None
     assert music.bosses[BOSS_FLAG].flag == MUSIC_FLAG
-    assert music.bosses[FINAL_BOSS_FLAG].heat_up_flags == [19002802, 19002803]
+    assert music.bosses[FINAL_BOSS_FLAG].heat_up_flags == FINAL_HEAT_UP_FLAGS
     assert music.heat_flags == HEAT_FLAGS
 
 
@@ -109,7 +116,6 @@ def test_a_malformed_music_table_is_read_as_absent_and_named(music):
 
 NOW = datetime(2026, 12, 2, 20, 0, tzinfo=UTC)
 GRAPH = progress_graph()
-FINAL_HEAT_UP_FLAGS = [19002802, 19002803]
 
 
 def _fighting(holder: Participant, **fields: Any) -> RelayTeam:
@@ -408,3 +414,184 @@ def test_a_handoff_in_a_boss_node_is_silent_until_the_receiver_has_taken(
     # The connection's own update, sent while the take was awaited, listed none.
     skipped = [m for m in mods[giver_id].skipped if m["type"] == "relay_update"]
     assert skipped and all(m["relay"]["music_flags"] == [] for m in skipped)
+
+
+# --- The fight's phase (status_update.boss_phase) ---
+
+
+def _report(mod: RelayModClient, igt_ms: int = 20_000, **fields: Any) -> None:
+    """A ``status_update`` carrying ``fields`` (a ``boss_phase``, or none): the
+    test client's own has no phase. The default IGT is the gate's."""
+    mod.send({"type": "status_update", "igt_ms": igt_ms, "death_count": 0, **fields})
+
+
+def _fighting_mods(
+    relay_race: dict[str, Any], mods: dict[str, RelayModClient]
+) -> tuple[RelayModClient, RelayModClient]:
+    """The first team's holder in BOSS_NODE and its waiting runner, validated
+    and ready, past the gate's ``relay_update`` that started the music."""
+    holder, mate = mods[_pid(relay_race, 0)], mods[_pid(relay_race, 1)]
+    make_receiver(mate)
+    pass_gate(holder, FOG_FLAG, 20_000, 1)
+    mate.receive_until("relay_update", lambda m: m["relay"]["music_flags"] == [MUSIC_FLAG])
+    return holder, mate
+
+
+def _next_music(mod: RelayModClient) -> list[int]:
+    """The ``music_flags`` of the next ``relay_update`` ``mod`` receives."""
+    flags: list[int] = mod.receive_until("relay_update")["relay"]["music_flags"]
+    return flags
+
+
+def _no_update_since(holder: RelayModClient, mate: RelayModClient) -> bool:
+    """Whether what ``holder`` sent so far brought ``mate`` no ``relay_update``
+    since ``mate``'s last receive: once the server has handled it, sends to the
+    team included, ``mate``'s barrier comes after any such update."""
+    barrier(holder)
+    barrier(mate)
+    return not [m for m in mate.skipped if m["type"] == "relay_update"]
+
+
+def _stored_phase(relay_race: dict[str, Any]) -> FightPhase | None:
+    """The first team's phase in the room's memory. Read once the server
+    handled the report (its update received, or a barrier)."""
+    room = manager.get_room(UUID(relay_race["race_id"]))
+    assert room is not None
+    return room.relay_fight_phase.get(UUID(relay_race["teams"][0]["id"]))
+
+
+def test_the_holder_s_phase_reaches_the_waiting_runner_once(relay_race, mods):
+    holder, mate = _fighting_mods(relay_race, mods)
+
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    _report(holder, boss_phase=1)
+    assert _no_update_since(holder, mate)
+
+
+def test_a_report_without_a_phase_brings_the_first_movement_back(relay_race, mods):
+    # A 1.19 holder never sends one; a 1.20 holder leaves it out at 0.
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    _report(holder)
+    assert _next_music(mate) == [MUSIC_FLAG]
+    # The first movement keeps nothing: the reports that follow read nothing.
+    assert _stored_phase(relay_race) is None
+
+
+@pytest.mark.parametrize("raw", [True, "2", -1, 1.5, None])
+def test_a_phase_that_is_no_small_integer_counts_as_none(relay_race, mods, raw):
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    _report(holder, igt_ms=21_000, boss_phase=raw)
+    assert _next_music(mate) == [MUSIC_FLAG]
+    assert _stored_phase(relay_race) is None
+    # The rest of the report still reached the team.
+    holder.receive_until("player_update", lambda m: m["player"]["igt_ms"] == 21_000)
+
+
+def test_an_ordinary_holder_report_reads_nothing_more(relay_race, mods, monkeypatch):
+    holder, mate = _fighting_mods(relay_race, mods)
+    refreshed: list[str] = []
+    refresh = AsyncSession.refresh
+
+    async def counted(self: AsyncSession, instance: object, *args: Any, **kwargs: Any) -> None:
+        if isinstance(instance, RelayTeam):
+            refreshed.append(str(instance.id))
+        await refresh(self, instance, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "refresh", counted)
+    # No phase and none stored: nothing to decide, the gate's light read only.
+    _report(holder)
+    barrier(holder)
+    assert refreshed == []
+
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+    assert len(refreshed) == 1
+    # A phase stored: the next report is read, and its first movement drops it.
+    _report(holder)
+    assert _next_music(mate) == [MUSIC_FLAG]
+    _report(holder)
+    barrier(holder)
+    assert len(refreshed) == 2
+
+
+def test_a_phase_above_the_boss_s_heat_up_flags_is_capped(relay_race, mods):
+    # BOSS_NODE's boss has one heat-up flag: its fight has two movements.
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=2)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    # Capped, 2 was the same phase as 1.
+    _report(holder, boss_phase=1)
+    assert _no_update_since(holder, mate)
+
+
+def test_a_waiting_member_s_phase_is_ignored(relay_race, mods):
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(mate, igt_ms=3_000, boss_phase=1)
+    barrier(mate)
+    assert not [m for m in mate.skipped if m["type"] == "relay_update"]
+
+    # Nor is a receiver's while its take is awaited: it is heard as a waiting
+    # runner, so its game's flags never become the fight's phase.
+    take = _hand_off(holder, mate)
+    _report(mate, igt_ms=3_000, boss_phase=1)
+    _taken(mate, take)
+    on = holder.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
+    assert on["relay"]["music_flags"] == [MUSIC_FLAG]
+
+
+def test_the_phase_does_not_outlive_its_fight(relay_race, mods):
+    holder_id = _pid(relay_race, 0)
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    holder.send_event_flag(BOSS_FLAG, igt_ms=40_000, message_id=2)
+    kill = mate.receive_until("relay_update", _at_zones(holder_id, 2))
+    assert kill["relay"]["music_flags"] == []
+    # The holder's next report, with no phase, finds no fight: the phase is
+    # dropped.
+    _report(holder, igt_ms=40_000)
+    barrier(holder)
+    assert _stored_phase(relay_race) is None
+
+    pass_gate(holder, SECOND_FOG_FLAG, 60_000, 3)
+    pass_gate(holder, THIRD_FOG_FLAG, 80_000, 4)
+    final = mate.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
+    assert final["relay"]["music_flags"] == [FINAL_MUSIC_FLAG]
+
+
+def test_a_phase_left_by_the_last_fight_counts_for_nothing_in_the_next(relay_race, mods):
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    # No report from the kill to the final boss: the phase read in the first
+    # fight is still the room's, tied to that fight.
+    holder.send_event_flag(BOSS_FLAG, igt_ms=40_000, message_id=2)
+    pass_gate(holder, SECOND_FOG_FLAG, 60_000, 3)
+    pass_gate(holder, THIRD_FOG_FLAG, 80_000, 4)
+    final = mate.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
+    assert final["relay"]["music_flags"] == [FINAL_MUSIC_FLAG]
+    # The next report, with no phase, drops it, and the music does not move.
+    _report(holder, igt_ms=80_000)
+    assert _no_update_since(holder, mate)
+    assert _stored_phase(relay_race) is None
+
+
+def test_a_new_holder_starts_the_fight_at_its_first_movement(relay_race, mods):
+    giver, receiver = _fighting_mods(relay_race, mods)
+    _report(giver, boss_phase=1)
+    assert _next_music(receiver) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    _taken(receiver, _hand_off(giver, receiver))
+    on = giver.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
+    assert on["relay"]["music_flags"] == [MUSIC_FLAG]

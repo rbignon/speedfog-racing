@@ -78,6 +78,7 @@ MUSIC_FLAG = 1050292000
 FINAL_MUSIC_FLAG = 1050292001
 HEAT_FLAGS = (1050292900, 1050292901)
 HEAT_UP_FLAG = 10002802
+FINAL_HEAT_UP_FLAGS = [19002802, 19002803]
 
 # The run of ``progress_graph``: the start (no boss), a boss arena on layer 1, a
 # zone without boss on layer 2 and the final boss on layer 3. The start node's
