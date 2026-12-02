@@ -498,6 +498,12 @@
             <a href="/settings">settings</a> (centered on you by default), hidden,
             then the other layout
           </li>
+          <li>
+            <kbd>F8</kbd>: In a relay race, the baton key: when the baton is
+            yours, press it to list your teammates, tap to move to the next one
+            and hold to pass; while you wait, hold it to take the baton once it
+            is free
+          </li>
         </ul>
       </div>
     {/if}

@@ -1276,13 +1276,12 @@ What a give of the loot relies on, and whether the game has confirmed it (the in
 
 Relay races are off behind a server setting ("Rules"). What must be done at launch:
 
-1. The web help page lists the baton key with the other shortcuts: add it to the block that lists F9 and F10 in `web/src/routes/help/+page.svelte`. It is left out while relay races are off, so that the page does not advertise a key that does nothing.
-2. Turn the server setting on ("Rules": `RELAY_RACES_ENABLED`).
-3. Release a mod build that speaks the relay protocol (`docs/PROTOCOL.md`, "Protocol Version"), so the seed packs carry it.
-4. Regenerate the pools with the relay plugin at graph.json 4.16, so relay seeds exist: a seed of an earlier block is not a relay seed ("Seeds").
-5. Run the in-game checklist below.
+1. Turn the server setting on ("Rules": `RELAY_RACES_ENABLED`).
+2. Release a mod build that speaks the relay protocol (`docs/PROTOCOL.md`, "Protocol Version"), so the seed packs carry it.
+3. Regenerate the pools with the relay plugin at graph.json 4.16, so relay seeds exist: a seed of an earlier block is not a relay seed ("Seeds").
+4. Run the in-game checklist below.
 
-A beta with real players ran on production on 2026-12-01, while only an admin could create a relay race (anyone could join one). It was reported as going well, with remarks noted and none blocking; which steps of the checklist it covered was not recorded. Creation was opened to every organizer after it, and the Relay tile of `/race/new` reads "Beta" since ("Web"). Step 1 was not done by then: the help page still lists no baton key.
+A beta with real players ran on production on 2026-12-01, while only an admin could create a relay race (anyone could join one). It was reported as going well, with remarks noted and none blocking; which steps of the checklist it covered was not recorded. Creation was opened to every organizer after it, and the Relay tile of `/race/new` reads "Beta" since ("Web"). The help page lists the baton key with the other shortcuts (the "Keyboard shortcuts" block of `web/src/routes/help/+page.svelte`), added on 2026-12-02; while relay races were off it was left out, so that the page did not advertise a key that did nothing.
 
 ## Not proven yet
 
@@ -1520,4 +1519,4 @@ The steps of C, D and M say when to look. Overall, with Tracy ("docs/MOD_PROFILI
 
 ### Closing
 
-The sections ran from 2026-11-25 to 2026-11-30: the "Confirmed in game" cells of the facts tables (L, T, S, R, W, I), "Not proven yet" and the take's measured duration in the constants table of "Mod" record their results. A step run again later updates them the same way. The crate version, the mod release, the web help page's key line and turning `RELAY_RACES_ENABLED` on in production are the project owner's ("Before enabling relay races").
+The sections ran from 2026-11-25 to 2026-11-30: the "Confirmed in game" cells of the facts tables (L, T, S, R, W, I), "Not proven yet" and the take's measured duration in the constants table of "Mod" record their results. A step run again later updates them the same way. The crate version, the mod release and turning `RELAY_RACES_ENABLED` on in production are the project owner's ("Before enabling relay races").
