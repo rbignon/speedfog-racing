@@ -35,6 +35,7 @@ use crate::core::relay_apply::ApplyEnd;
 use crate::core::relay_capture;
 use crate::core::relay_loot::{self, LootOutcome, LootQueue};
 use crate::core::relay_menu::{self, HandoffMenu, HoldKey, MenuEvent, MenuRow};
+use crate::core::relay_music::{self, FlagSet, Held};
 use crate::core::relay_token::{self, Verdict};
 use crate::core::relay_view::{self, BlockTone, RelayView, WaitBanner};
 use crate::core::timed_effects::TimedEffects;
@@ -775,6 +776,20 @@ pub struct RaceMachine {
     /// since the last loading exit: a load can bring back a save with other
     /// values. Both go out in the same batch, so one flag covers both.
     relay_asserted: bool,
+    /// The player's setting: a waiting runner holds up the boss music flags
+    /// the server lists (`set_relay_boss_music`, on by default).
+    relay_boss_music: bool,
+    /// The boss music flags the server lists for this runner
+    /// (`RelayInfo.music_flags`), turned into fixed slots on receipt; empty
+    /// without relay.
+    relay_music_flags: FlagSet,
+    /// The boss music flags this process raised in the current loaded
+    /// stretch, and when it last raised them (`maintain_relay_music`).
+    relay_music: Held,
+    /// The first frame of the current run of frames without the link
+    /// (`None` while connected): the boss music stays wanted
+    /// `relay_music::LINK_GRACE` from it.
+    relay_music_offline_since: Option<Instant>,
     /// The warp to the Roundtable Hold being made, if any.
     relay_warp: Option<FlagWarp>,
     /// A warp that failed is not made again until a loading exit.
@@ -1169,6 +1184,10 @@ impl RaceMachine {
             relay_travel_lock: None,
             relay_lock_since: None,
             relay_asserted: false,
+            relay_boss_music: true,
+            relay_music_flags: FlagSet::default(),
+            relay_music: Held::default(),
+            relay_music_offline_since: None,
             relay_warp: None,
             relay_warp_given_up: false,
             relay_warp_landings: 0,
@@ -1699,6 +1718,13 @@ impl RaceMachine {
         self.refresh_relay_view(Instant::now(), true);
     }
 
+    /// Set the player's relay boss music setting: off, a waiting runner
+    /// holds no boss music flag up, and the next frame that may write
+    /// lowers any it holds. On by default.
+    pub fn set_relay_boss_music(&mut self, enabled: bool) {
+        self.relay_boss_music = enabled;
+    }
+
     /// The waiting banner is on screen: the runner waits, no menu, no item
     /// banner and no countdown (the fullscreen countdown's ring and the item
     /// banner hang from the same top-centre band, so the banner yields).
@@ -2096,6 +2122,10 @@ impl RaceMachine {
             self.relay_token_written = false;
             self.relay_token_found = false;
         }
+        self.relay_music_flags = relay
+            .as_ref()
+            .map(|r| FlagSet::from_wire(&r.music_flags))
+            .unwrap_or_default();
         self.relay_received_at = Some(now);
         self.relay = relay;
         // The runner's row is its team's: a move to another team in setup
@@ -4596,6 +4626,7 @@ impl RaceMachine {
             self.maintain_hunter(now, &mut effects);
             self.relay_link_lost();
             self.maintain_relay(false, loading_exit, held, now, &mut effects);
+            self.maintain_relay_music(false, loading_exit, now, &mut effects);
             self.maintain_relay_loot(now, &mut effects);
             self.maintain_relay_key(relay_key_down, relay_key_cancel, false, now, &mut effects);
             return effects;
@@ -4740,6 +4771,7 @@ impl RaceMachine {
         self.maintain_memory_effects(loading_exit, now, &mut effects);
         self.maintain_hunter(now, &mut effects);
         self.maintain_relay(true, loading_exit, held, now, &mut effects);
+        self.maintain_relay_music(true, loading_exit, now, &mut effects);
         self.maintain_relay_loot(now, &mut effects);
         self.maintain_relay_key(relay_key_down, relay_key_cancel, true, now, &mut effects);
 
@@ -6149,6 +6181,94 @@ impl RaceMachine {
         }
 
         self.maintain_relay_capture(connected, held, now, effects);
+    }
+
+    /// Hold up the boss music the server lists for a waiting runner, right
+    /// after `maintain_relay`. The listed flags (`relay_music_flags`) are
+    /// wanted while the player's setting is on, the runner waits in a live
+    /// relay, the map reads the Roundtable Hold and the link holds:
+    /// connected, or lost less than `relay_music::LINK_GRACE` ago, so a
+    /// short drop does not start the theme over and a long one does not
+    /// keep a fight that may be over. None are wanted otherwise: a take
+    /// received reads `holder`, so the flags go down on the first frame
+    /// that may write, at the latest the one that starts the take (which
+    /// waits for the same gates), before any flag of its apply or its warp
+    /// is written. They are written under the gates of every relay write
+    /// (loaded, on the race save, `relay::SETTLE` since the last loading
+    /// exit); a frame that cannot write keeps what is held. A loading exit
+    /// forgets them without a write: the game cleared them. `Held::step`
+    /// decides the writes: the flags no longer wanted lowered, then the
+    /// wanted ones raised, at a change and again every
+    /// `relay_music::REASSERT` (a rest at a grace clears them with no
+    /// loading screen). A change of the held flags is logged, never a
+    /// repeat. One emptiness check per frame while nothing is listed and
+    /// nothing is held.
+    fn maintain_relay_music(
+        &mut self,
+        connected: bool,
+        loading_exit: bool,
+        now: Instant,
+        effects: &mut Vec<Effect>,
+    ) {
+        // The link's grace runs from the frame a connected run ends.
+        if connected {
+            self.relay_music_offline_since = None;
+        } else if self.relay_music_offline_since.is_none() {
+            self.relay_music_offline_since = Some(now);
+        }
+        if (!self.relay_boss_music || self.relay_music_flags.is_empty())
+            && self.relay_music.raised().is_empty()
+        {
+            return;
+        }
+        crate::profile_span!("maintain_relay_music");
+        if loading_exit {
+            self.relay_music.forget();
+            return;
+        }
+        if !(self.frame_snapshot.position_readable && self.save_ok() && self.relay_settled(now)) {
+            return;
+        }
+        let link = connected
+            || self
+                .relay_music_offline_since
+                .is_some_and(|at| now.saturating_duration_since(at) < relay_music::LINK_GRACE);
+        let wanted = if self.relay_boss_music
+            && link
+            && self.relay_waiting_live()
+            && self.frame_snapshot.map_id == Some(relay::ROUNDTABLE_MAP_ID)
+        {
+            self.relay_music_flags
+        } else {
+            FlagSet::default()
+        };
+        let before = self.relay_music.raised();
+        let writes = self.relay_music.step(wanted, now);
+        for flag_id in writes.lower.iter() {
+            effects.push(Effect::SetGameFlag {
+                flag_id,
+                value: false,
+            });
+        }
+        for flag_id in writes.raise.iter() {
+            effects.push(Effect::SetGameFlag {
+                flag_id,
+                value: true,
+            });
+        }
+        if wanted != before {
+            if wanted.is_empty() {
+                info!(
+                    flags = ?before.iter().collect::<Vec<_>>(),
+                    "[RELAY] Boss music lowered"
+                );
+            } else {
+                info!(
+                    flags = ?wanted.iter().collect::<Vec<_>>(),
+                    "[RELAY] Boss music raised"
+                );
+            }
+        }
     }
 
     /// The frame that writes a take, while the locks hold the runner at the
@@ -23735,5 +23855,337 @@ mod tests {
         }
         assert_eq!(given, [exit + settle_ms()]);
         assert_eq!(asked, [exit + settle_ms()], "HP asked on {asked:?}");
+    }
+
+    // ------------------------------------------------------------------
+    // Boss music: a waiting runner holds up the flags the server lists
+    // ------------------------------------------------------------------
+
+    const MUSIC: u32 = 1_050_292_000;
+    const HEAT_1: u32 = 1_050_292_900;
+
+    /// `relay_info(role)` listing `flags` as the boss music to hold up.
+    fn music_info(role: &str, flags: &[u32]) -> RelayInfo {
+        let mut info = relay_info(role);
+        info.music_flags = flags.to_vec();
+        info
+    }
+
+    fn music(flag: u32, value: bool) -> Effect {
+        Effect::SetGameFlag {
+            flag_id: flag,
+            value,
+        }
+    }
+
+    /// A write of a flag of the music's category.
+    fn is_music_write(effect: &Effect) -> bool {
+        matches!(effect, Effect::SetGameFlag { flag_id, .. }
+            if (MUSIC..=MUSIC + 999).contains(flag_id))
+    }
+
+    /// The music writes of a frame, in their order.
+    fn music_fx(fx: &[Effect]) -> Vec<&Effect> {
+        fx.iter().filter(|e| is_music_write(e)).collect()
+    }
+
+    fn any_music_write(fx: &[(u64, Effect)]) -> bool {
+        fx.iter().any(|(_, e)| is_music_write(e))
+    }
+
+    fn reassert_ms() -> u64 {
+        crate::core::relay_music::REASSERT.as_millis() as u64
+    }
+
+    fn link_grace_ms() -> u64 {
+        crate::core::relay_music::LINK_GRACE.as_millis() as u64
+    }
+
+    /// A waiting runner loaded at the Roundtable Hold past the settle, its
+    /// locks raised; returns the time of its next frame.
+    fn waiting_at_the_hold(t0: Instant) -> (RaceMachine, u64) {
+        let mut m = relay_machine("waiting", t0);
+        let exit = load_in(&mut m, t0, 100, crate::core::relay::ROUNDTABLE_MAP_ID);
+        let last = exit + settle_ms() + 500;
+        let fx = go_over(&mut m, t0, exit + 100, last, roundtable());
+        assert!(fx.iter().any(|(_, e)| *e == lock(true)), "{fx:?}");
+        (m, last + 100)
+    }
+
+    /// `go`, the link down.
+    fn go_offline(m: &mut RaceMachine, t0: Instant, at: u64, map: Option<u32>) -> Vec<Effect> {
+        m.tick(tick_in(go_snapshot(at, map), false, None), t0 + ms(at))
+    }
+
+    #[test]
+    fn a_waiting_runner_at_the_roundtable_holds_the_music_flag_up() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        let r = reassert_ms();
+        let fx = go_over(&mut m, t0, at, at + 3 * r + 500, roundtable());
+        assert_eq!(
+            times_of(&fx, &music(MUSIC, true)),
+            [at, at + r, at + 2 * r, at + 3 * r]
+        );
+        assert!(times_of(&fx, &music(MUSIC, false)).is_empty(), "{fx:?}");
+    }
+
+    #[test]
+    fn the_flags_follow_the_server_s_list() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        let fx = go(&mut m, t0, at, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, true)]);
+        // The fight's second movement: the heat flag joins the theme.
+        update(&mut m, music_info("waiting", &[MUSIC, HEAT_1]), t0, at + 50);
+        let fx = go(&mut m, t0, at + 100, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, true), &music(HEAT_1, true)]);
+        // Back to the first: the heat flag is lowered before the raise.
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at + 150);
+        let fx = go(&mut m, t0, at + 200, roundtable());
+        assert_eq!(music_fx(&fx), [&music(HEAT_1, false), &music(MUSIC, true)]);
+        // No fight any more: lowered once, then nothing.
+        update(&mut m, music_info("waiting", &[]), t0, at + 250);
+        let fx = go(&mut m, t0, at + 300, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, false)]);
+        let fx = go_over(&mut m, t0, at + 400, at + 3_400, roundtable());
+        assert!(!any_music_write(&fx), "{fx:?}");
+    }
+
+    #[test]
+    fn the_music_logs_its_changes_not_its_repeats() {
+        let logs = LogCapture::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(logs.clone())
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .finish();
+        let lines = |l: &LogCapture, what: &str| -> Vec<String> {
+            l.contents()
+                .lines()
+                .filter(|line| line.contains(what))
+                .map(str::to_owned)
+                .collect()
+        };
+        tracing::subscriber::with_default(subscriber, || {
+            // These lines are reached by the other music tests, on their
+            // threads. tracing skips an event under its global max level
+            // without registering its callsite, and caches an interest per
+            // callsite: one registered on a thread with no subscriber while
+            // this capture is the only one alive is cached as never. So
+            // both lines are reached once in this scope (where the max level
+            // lets them through), their interest is computed again, and the
+            // capture starts empty.
+            let t0 = Instant::now();
+            let (mut m, at) = waiting_at_the_hold(t0);
+            update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+            go(&mut m, t0, at, roundtable());
+            update(&mut m, music_info("waiting", &[]), t0, at + 50);
+            go(&mut m, t0, at + 100, roundtable());
+            tracing::callsite::rebuild_interest_cache();
+            logs.0.lock().unwrap().clear();
+
+            let (mut m, at) = waiting_at_the_hold(t0);
+            update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+            go_over(&mut m, t0, at, at + 3_000, roundtable());
+            let raised = lines(&logs, "[RELAY] Boss music raised");
+            assert_eq!(raised.len(), 1, "{raised:?}");
+            assert!(raised[0].contains("flags=[1050292000]"), "{raised:?}");
+            update(
+                &mut m,
+                music_info("waiting", &[MUSIC, HEAT_1]),
+                t0,
+                at + 3_050,
+            );
+            go_over(&mut m, t0, at + 3_100, at + 5_000, roundtable());
+            let raised = lines(&logs, "[RELAY] Boss music raised");
+            assert_eq!(raised.len(), 2, "{raised:?}");
+            assert!(
+                raised[1].contains("flags=[1050292000, 1050292900]"),
+                "{raised:?}"
+            );
+            update(&mut m, music_info("waiting", &[]), t0, at + 5_050);
+            go_over(&mut m, t0, at + 5_100, at + 7_000, roundtable());
+            let lowered = lines(&logs, "[RELAY] Boss music lowered");
+            assert_eq!(lowered.len(), 1, "{lowered:?}");
+            assert!(
+                lowered[0].contains("flags=[1050292000, 1050292900]"),
+                "{lowered:?}"
+            );
+            assert_eq!(lines(&logs, "[RELAY] Boss music raised").len(), 2);
+        });
+    }
+
+    #[test]
+    fn nothing_is_raised_away_from_the_roundtable_or_before_the_settle() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("waiting", t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, 50);
+        let exit = load_in(&mut m, t0, 100, IN_ZONE);
+        let fx = go_over(&mut m, t0, exit + 100, exit + 5_000, Some(IN_ZONE));
+        assert!(fx.iter().any(|(_, e)| *e == lock(true)), "{fx:?}");
+        assert!(!any_music_write(&fx), "{fx:?}");
+        // Loaded at the Roundtable Hold: the theme waits for the settle.
+        let exit = load_in(
+            &mut m,
+            t0,
+            exit + 5_100,
+            crate::core::relay::ROUNDTABLE_MAP_ID,
+        );
+        let fx = go_over(
+            &mut m,
+            t0,
+            exit + 100,
+            exit + settle_ms() + 500,
+            roundtable(),
+        );
+        assert_eq!(
+            times_of(&fx, &music(MUSIC, true)),
+            [exit + settle_ms()],
+            "{fx:?}"
+        );
+    }
+
+    #[test]
+    fn a_load_forgets_the_flags_and_raises_them_again_after_the_settle() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        assert!(go(&mut m, t0, at, roundtable()).contains(&music(MUSIC, true)));
+        // A load at the Roundtable Hold (a death, a quit-out): the game
+        // cleared the flags, nothing is lowered.
+        let exit = load_in(&mut m, t0, at + 300, crate::core::relay::ROUNDTABLE_MAP_ID);
+        let fx = go_over(
+            &mut m,
+            t0,
+            exit + 100,
+            exit + settle_ms() + reassert_ms() + 500,
+            roundtable(),
+        );
+        assert!(times_of(&fx, &music(MUSIC, false)).is_empty(), "{fx:?}");
+        assert_eq!(
+            times_of(&fx, &music(MUSIC, true)),
+            [exit + settle_ms(), exit + settle_ms() + reassert_ms()]
+        );
+    }
+
+    #[test]
+    fn a_take_lowers_the_music_before_its_own_writes() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, 920);
+        assert_eq!(
+            music_fx(&local(&mut m, t0, 950, roundtable())),
+            [&music(MUSIC, true)]
+        );
+        // The take alone, its flip's update not received yet: the server's
+        // list still names the theme, the take lowers it on the next frame.
+        m.handle_message(take("h1"), t0 + ms(1_000));
+        let fx = local(&mut m, t0, 1_100, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, false)]);
+        assert!(!apply_fx(&fx).is_empty(), "the take starts: {fx:?}");
+        update(&mut m, flip_info(), t0, 1_100);
+        applied(&mut m, t0, 1_150, "h1");
+        let fx = team(&mut m, t0, 1_200, roundtable(), 1_100);
+        assert!(fx.contains(&zone_warp(true)), "{fx:?}");
+        assert!(music_fx(&fx).is_empty(), "{fx:?}");
+        let fx = team_over(&mut m, t0, 1_300, 4_000, roundtable(), 1_100);
+        assert!(!any_music_write(&fx), "{fx:?}");
+    }
+
+    #[test]
+    fn the_setting_off_writes_nothing() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        m.set_relay_boss_music(false);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        let fx = go_over(&mut m, t0, at, at + 3_000, roundtable());
+        assert!(!any_music_write(&fx), "{fx:?}");
+        // The setting alone held it down.
+        m.set_relay_boss_music(true);
+        let fx = go(&mut m, t0, at + 3_100, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, true)]);
+    }
+
+    #[test]
+    fn a_server_that_lists_nothing_writes_nothing() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("waiting", t0);
+        let exit = load_in(&mut m, t0, 100, crate::core::relay::ROUNDTABLE_MAP_ID);
+        update(&mut m, relay_info("waiting"), t0, exit + 50);
+        let fx = go_over(
+            &mut m,
+            t0,
+            exit + 100,
+            exit + settle_ms() + 3_000,
+            roundtable(),
+        );
+        assert!(fx.iter().any(|(_, e)| *e == lock(true)), "{fx:?}");
+        assert!(!any_music_write(&fx), "{fx:?}");
+    }
+
+    #[test]
+    fn the_music_holds_ten_seconds_without_the_link_then_stops() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        assert!(go(&mut m, t0, at, roundtable()).contains(&music(MUSIC, true)));
+        // The link drops on the next frame and stays down.
+        let off = at + 100;
+        let (r, grace) = (reassert_ms(), link_grace_ms());
+        let mut fx = Vec::new();
+        let mut t = off;
+        while t <= off + grace + 2_000 {
+            fx.extend(
+                go_offline(&mut m, t0, t, roundtable())
+                    .into_iter()
+                    .map(|e| (t, e)),
+            );
+            t += 100;
+        }
+        let raises: Vec<u64> = (1..)
+            .map(|k| at + k * r)
+            .take_while(|&raise| raise < off + grace)
+            .collect();
+        assert!(!raises.is_empty());
+        assert_eq!(times_of(&fx, &music(MUSIC, true)), raises);
+        assert_eq!(times_of(&fx, &music(MUSIC, false)), [off + grace]);
+        // The link back, the theme still listed: raised again at once.
+        let fx = go(&mut m, t0, t, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, true)]);
+    }
+
+    #[test]
+    fn the_relay_over_lowers_the_music() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        assert!(go(&mut m, t0, at, roundtable()).contains(&music(MUSIC, true)));
+        // The team finished, the update still naming the theme.
+        let mut over = relay_info_with("waiting", "finished");
+        over.music_flags = vec![MUSIC];
+        update(&mut m, over, t0, at + 50);
+        let fx = go_over(&mut m, t0, at + 100, at + 3_000, roundtable());
+        assert_eq!(times_of(&fx, &music(MUSIC, false)), [at + 100]);
+        assert!(times_of(&fx, &music(MUSIC, true)).is_empty(), "{fx:?}");
+    }
+
+    #[test]
+    fn a_wrong_save_writes_no_music() {
+        let t0 = Instant::now();
+        let (mut m, at) = waiting_at_the_hold(t0);
+        update(&mut m, music_info("waiting", &[MUSIC]), t0, at - 50);
+        assert!(go(&mut m, t0, at, roundtable()).contains(&music(MUSIC, true)));
+        // Neither the repeat nor a lower goes into a save that is not the
+        // race save.
+        m.wrong_save = true;
+        let fx = go_over(&mut m, t0, at + 100, at + 3_000, roundtable());
+        assert!(!any_music_write(&fx), "{fx:?}");
+        // The race save back: the theme is raised again at once.
+        m.wrong_save = false;
+        let fx = go(&mut m, t0, at + 3_100, roundtable());
+        assert_eq!(music_fx(&fx), [&music(MUSIC, true)]);
     }
 }
