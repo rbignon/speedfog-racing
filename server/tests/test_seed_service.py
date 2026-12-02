@@ -925,3 +925,22 @@ async def test_discard_pool_and_stats_cover_seen(async_db):
     }
     assert await discard_pool(async_db, "mix") == 3
     assert (await get_pool_stats(async_db))["mix"]["discarded"] == 3
+
+
+@pytest.mark.asyncio
+async def test_scan_pool_adds_a_relay_seed_whose_music_table_is_malformed(
+    async_db, empty_pool_dir, caplog
+):
+    from tests.relay_fixtures import RELAY_BLOCK
+
+    graph = {"total_layers": 5, "nodes": [], "relay": {**RELAY_BLOCK, "music": "x"}}
+    _create_seed_zip(Path(empty_pool_dir) / "standard", "seed_music1", graph)
+    with patch("speedfog_racing.services.seed_service.settings") as mock_settings:
+        mock_settings.seeds_pool_dir = empty_pool_dir
+        with caplog.at_level("WARNING"):
+            added = await scan_pool(async_db, "standard")
+
+    assert added == 1
+    seed = (await async_db.execute(select(Seed))).scalar_one()
+    assert seed.relay is True
+    assert "relay music unusable" in caplog.text

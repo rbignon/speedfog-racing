@@ -14,10 +14,10 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Annotated, Any
 from uuid import UUID
 
-from pydantic import ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 from sqlalchemy import ColumnElement, Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -57,6 +57,18 @@ RELAY_TAKE_RETRY_S = 5.0
 # The largest save token: the mod writes it as the seed's 24 token flags
 # (``token_bits``), and 0, a save with none of them raised, is never drawn.
 RELAY_TOKEN_MAX = 2**24 - 1
+
+# The thousand block (``flag // 1000``) of the flags a seed's music table holds:
+# the theme flags and the two shared heat flags.
+RELAY_MUSIC_CATEGORY = 1050292
+
+_FlagU32 = Annotated[int, Field(strict=True, ge=1, le=2**32 - 1)]
+
+
+def _in_music_category(flag: int) -> int:
+    if flag // 1000 != RELAY_MUSIC_CATEGORY:
+        raise ValueError("flag outside the music category")
+    return flag
 
 
 class RelayRefusal(StrEnum):
@@ -128,6 +140,79 @@ def relay_flags(graph_json: Mapping[str, Any]) -> dict[str, int] | None:
     except ValidationError:
         return None
     return flags.model_dump()
+
+
+class MusicEntry(BaseModel):
+    """One boss of the seed's music table: its theme flag and the game flags
+    that mark the fight's movements, first heat up then second."""
+
+    flag: _FlagU32
+    heat_up_flags: Annotated[list[_FlagU32], Field(max_length=2)]
+
+    @field_validator("flag")
+    @classmethod
+    def _flag_in_category(cls, flag: int) -> int:
+        return _in_music_category(flag)
+
+
+class RelayMusic(BaseModel):
+    """The ``music`` table of a 4.20 relay block."""
+
+    heat_flags: tuple[_FlagU32, _FlagU32]
+    bosses: dict[int, MusicEntry]  # by defeat flag
+
+    @field_validator("heat_flags")
+    @classmethod
+    def _heat_flags_in_category(cls, flags: tuple[int, int]) -> tuple[int, int]:
+        for flag in flags:
+            _in_music_category(flag)
+        return flags
+
+    @field_validator("bosses", mode="before")
+    @classmethod
+    def _boss_keys(cls, bosses: Any) -> Any:
+        # JSON keys are strings: only plain decimal integers above 0 are flags
+        # (pydantic's own coercion would accept " 5", "+5" or "5_0").
+        if isinstance(bosses, dict):
+            for key in bosses:
+                if not (isinstance(key, str) and key.isascii() and key.isdecimal()):
+                    raise ValueError("boss key is not a decimal flag")
+                if int(key) < 1:
+                    raise ValueError("boss key is not above 0")
+        return bosses
+
+
+def _music_block(graph_json: Mapping[str, Any]) -> Any:
+    block = graph_json.get(RELAY_PLUGIN)
+    return block.get("music") if isinstance(block, dict) else None
+
+
+def relay_music(graph_json: Mapping[str, Any]) -> RelayMusic | None:
+    """The seed's music table (graph.json 4.20), or None when the relay block
+    has no ``music`` or when it does not validate: a seed without a usable
+    table stays a relay seed whose races are silent."""
+    raw = _music_block(graph_json)
+    if raw is None:
+        return None
+    try:
+        return RelayMusic.model_validate(raw)
+    except ValidationError:
+        return None
+
+
+def relay_music_problem(graph_json: Mapping[str, Any]) -> str | None:
+    """A short reason when the relay block carries a ``music`` key that
+    ``relay_music`` cannot use, None otherwise (absent or fine)."""
+    raw = _music_block(graph_json)
+    if raw is None:
+        return None
+    try:
+        RelayMusic.model_validate(raw)
+    except ValidationError as e:
+        first = e.errors()[0]
+        where = ".".join(str(part) for part in first["loc"])
+        return f"{where}: {first['msg']}" if where else str(first["msg"])
+    return None
 
 
 def relay_cap(total_layers: int, active_members: int) -> int:

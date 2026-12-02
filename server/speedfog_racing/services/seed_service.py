@@ -17,7 +17,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from speedfog_racing.config import settings
 from speedfog_racing.models import Pool, Race, RaceStatus, RunMode, Seed, SeedStatus
 from speedfog_racing.services.race_items import race_items_seed_clause, seed_has_race_items
-from speedfog_racing.services.relay import relay_seed_clause, seed_has_relay
+from speedfog_racing.services.relay import (
+    relay_music_problem,
+    relay_seed_clause,
+    seed_has_relay,
+)
 from speedfog_racing.services.seed_difficulty import compute_seed_difficulty
 from speedfog_racing.services.speedrun_service import (
     _is_training,
@@ -301,6 +305,10 @@ async def scan_pool(db: AsyncSession, pool_name: str = "standard") -> int:
             logger.warning(f"Missing total_layers in {entry}")
 
         difficulty_score = compute_seed_difficulty(graph_json)
+
+        music_problem = relay_music_problem(graph_json)
+        if music_problem is not None:
+            logger.warning(f"Seed {seed_number}: relay music unusable ({music_problem})")
 
         # Create seed record
         seed = Seed(
