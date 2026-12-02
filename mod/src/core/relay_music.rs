@@ -21,13 +21,8 @@ impl FlagSet {
     /// The first three non-zero values of `flags`, in order.
     pub fn from_wire(flags: &[u32]) -> Self {
         let mut slots = [0; 3];
-        let mut n = 0;
-        for &flag in flags.iter().filter(|&&f| f != 0) {
-            if n == slots.len() {
-                break;
-            }
-            slots[n] = flag;
-            n += 1;
+        for (slot, &flag) in slots.iter_mut().zip(flags.iter().filter(|&&f| f != 0)) {
+            *slot = flag;
         }
         Self(slots)
     }
@@ -50,13 +45,8 @@ impl FlagSet {
 /// 0 is none.
 pub fn watch_from_wire(flags: &[u32]) -> [u32; 2] {
     let mut watch = [0; 2];
-    let mut n = 0;
-    for &flag in flags.iter().filter(|&&f| f != 0) {
-        if n == watch.len() {
-            break;
-        }
-        watch[n] = flag;
-        n += 1;
+    for (slot, &flag) in watch.iter_mut().zip(flags.iter().filter(|&&f| f != 0)) {
+        *slot = flag;
     }
     watch
 }
@@ -95,10 +85,12 @@ impl Held {
     /// raise, and empty otherwise. Afterwards `raised()` is `wanted`.
     pub fn step(&mut self, wanted: FlagSet, now: Instant) -> Writes {
         let mut lower = FlagSet::default();
-        let mut n = 0;
-        for flag in self.raised.iter().filter(|&f| !wanted.contains(f)) {
-            lower.0[n] = flag;
-            n += 1;
+        for (slot, flag) in lower
+            .0
+            .iter_mut()
+            .zip(self.raised.iter().filter(|&f| !wanted.contains(f)))
+        {
+            *slot = flag;
         }
         let due = wanted != self.raised
             || self
