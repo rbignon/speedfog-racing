@@ -765,7 +765,9 @@ class Console:
 
     def set_phase(self, name: str, value: str) -> None:
         """`phase BOT 0|1|2`: the phase the bot reports while it holds the
-        baton. Kept even when it does not hold it yet (set it, then take)."""
+        baton. A phase set on a waiting bot is sent only if the bot becomes
+        the holder without a take (the race start): a take received sets it
+        back to 0, so after a take, set it again."""
         bot = self.bot(name)
         if bot is None:
             return

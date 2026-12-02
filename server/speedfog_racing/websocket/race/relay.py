@@ -658,6 +658,10 @@ async def _flip(
     except BaseException:
         _set_pending(room, team.id, None)
         raise
+    # A new holder's fight starts at its first movement: the phase the giver
+    # reported goes, so a baton back to the giver within the fight does not
+    # bring it back before the giver reports again.
+    room.relay_fight_phase.pop(team.id, None)
     flags = relay_flags(graph) or {}
     take = RelayTakeMessage(
         handoff_id=handoff_id,
@@ -1145,7 +1149,8 @@ async def member_connection_changed(
     ``Participant.last_igt_change_at`` holds that stamp on a relay race, for
     the 30 minute inactivity rule. For the holder of a team still in the race,
     ``holder_offline_since`` too (the mods count the 60 s down from
-    ``baton_free_in_s``), and a disconnect drops their pending release. A
+    ``baton_free_in_s``), and a disconnect drops their pending release; a
+    holder's disconnect drops the team's fight phase (``note_boss_phase``). A
     receiver whose mod connects while its take awaits its ``relay_taken``
     (``awaiting_take``) gets that ``relay_take`` again, same ``handoff_id``:
     the first one may have died with the old socket, and until it is
@@ -1178,7 +1183,11 @@ async def member_connection_changed(
             ):
                 team.holder_offline_since = None if connected else team.holder_offline_since or now
             await db.commit()
-            race_id, team_id = team.race_id, team.id
+            race_id, team_id, holder_id = team.race_id, team.id, team.holder_id
+        if not connected and holder_id == participant_id:
+            # A game that comes back after a crash restarts the fight at its
+            # first movement: the phase waits for the holder's next report.
+            room.relay_fight_phase.pop(team_id, None)
         pending = room.relay_pending.get(team_id)
         if (
             not connected

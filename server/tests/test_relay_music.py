@@ -56,6 +56,9 @@ integration_db = _integration.integration_db
 integration_client = _integration.integration_client
 
 _HEAT = [1050292900, 1050292901]
+# Godrick's grace: its zone (the graces mapping's) is BOSS_NODE's, so a zone
+# query naming it resolves to BOSS_NODE.
+_BOSS_GRACE = 10002950
 
 
 def _music(boss: dict) -> dict:
@@ -593,9 +596,37 @@ def test_a_new_holder_starts_the_fight_at_its_first_movement(relay_race, mods):
     _report(giver, boss_phase=1)
     assert _next_music(receiver) == [MUSIC_FLAG, HEAT_FLAGS[0]]
 
-    _taken(receiver, _hand_off(giver, receiver))
+    take = _hand_off(giver, receiver)
+    # The flip drops the giver's phase: a baton back to the giver within the
+    # fight, before the receiver reports, does not bring it back.
+    assert _stored_phase(relay_race) is None
+    _taken(receiver, take)
     on = giver.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
     assert on["relay"]["music_flags"] == [MUSIC_FLAG]
+
+
+def test_a_holder_s_link_loss_returns_the_fight_to_its_first_movement(
+    integration_client, relay_race, mods
+):
+    holder_id = _pid(relay_race, 0)
+    holder, mate = _fighting_mods(relay_race, mods)
+    _report(holder, boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
+
+    holder.disconnect()
+    gone = mate.receive_until("relay_update", lambda m: not m["relay"]["holder_online"])
+    assert gone["relay"]["music_flags"] == []
+
+    # Back after a crash, the game restarted the fight: the theme from its
+    # first movement until the holder reports.
+    _reconnect(integration_client, relay_race, mods, holder_id)
+    back = mate.receive_until("relay_update", lambda m: m["relay"]["holder_online"])
+    assert back["relay"]["music_flags"] == [MUSIC_FLAG]
+    assert _stored_phase(relay_race) is None
+
+    # A link loss without a reload costs one report.
+    _report(mods[holder_id], boss_phase=1)
+    assert _next_music(mate) == [MUSIC_FLAG, HEAT_FLAGS[0]]
 
 
 def test_a_holder_who_respawns_out_of_the_arena_stops_the_music(relay_race, mods):
@@ -608,4 +639,14 @@ def test_a_holder_who_respawns_out_of_the_arena_stops_the_music(relay_race, mods
 
     # Through the gate again, the fight is back on.
     holder.send_event_flag(FOG_FLAG, igt_ms=30_000, message_id=6)
+    assert _next_music(mate) == [MUSIC_FLAG]
+
+
+def test_a_holder_who_respawns_in_the_arena_keeps_the_music(relay_race, mods):
+    holder, mate = _fighting_mods(relay_race, mods)
+
+    # A death that respawns at the arena's grace: the zone query resolves to
+    # the boss node again. The team is still sent its update, and the theme
+    # goes on.
+    holder.send_zone_query(_BOSS_GRACE, igt_ms=25_000, message_id=5)
     assert _next_music(mate) == [MUSIC_FLAG]
