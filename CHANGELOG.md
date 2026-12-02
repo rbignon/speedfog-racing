@@ -2,6 +2,43 @@
 
 All notable changes to SpeedFog Racing are documented in this file.
 
+## [1.35.0] - 2026-12-02
+
+### Relay races (Beta)
+
+- **New race format: Relay**, a team race on a single seed. Teams of 2 to 6 runners share one run: **one runner plays at a time** and hands the baton to a teammate, while the others wait at the Roundtable Hold
+  - **Each runner keeps their own character**: the baton carries the team's in-game time, its lit graces and its slain bosses, and you land at the entrance of the furthest zone your team reached
+  - The **loot of each boss** the team kills (items and runes) goes to every member
+  - Each runner plays **at most their share of the zones, plus one** (30 zones in teams of 3: 11 zones each), so everyone gets a turn
+  - **The baton key (F8)**: when the baton is yours, press it to list your teammates, tap to move to the next one and hold to pass. While you wait, hold it to take the baton once it is free: a holder who disconnects has 60 seconds to come back before a teammate can take over
+  - Every member starts a **New Game** and plays the whole race on that save
+  - A runner who abandons goes out alone: **the team plays on** as long as one member is left
+- **Teams** are set up on the race page: the organizer creates them, or lets the runners create their own. Runners join or move to a team, and each team picks the runner who starts
+- Relay races allow no Elden Drift items, deathless or late join, and count on neither the Speedrun boards, the community stats nor the rewards
+
+### Winter
+
+- **Winter has come to every game mode**: snow on the ground, the roofs and the foliage, heavy snowfall, and Torrent becomes a **Frozen Reindeer** (thanks to Pandamygdala for the [Frozen Reindeer Mount](https://www.nexusmods.com/eldenring/mods/2691))
+- **Winter theme**, in English and French: Christmas and New Year boss names and banners, and the Golden Seed and the Sacred Tear get new names and icons (thanks to Ayanee_Ksh for the icons, Mikshul for most of the names)
+- **New Christmas mode**, non-competitive: **each new zone gives you a Gift** on arrival. Open it from your quick items for an effect that lasts until the next fog gate; a gift left unopened is lost there. Bonuses are more than twice as likely as maluses, the gifts behind the starting fog gates are always bonuses, and the final boss's always helps the fight
+  - **Bonuses**: Reindeer's Breath (fast stamina recovery), Woollen Coat (40% less damage taken), Mulled Wine (slow HP regeneration), Shepherd's Star (40% more attack power), Seven-League Boots (twice the max equip load), Gold Coins (twice the runes, at boss arenas only), Candy Cane (10,000 runes)
+  - **Maluses**: Night Before Christmas (darkness), Hangover (40% less max HP), Frost (half the max stamina, slow recovery), Firecracker (you explode 3 seconds later, for 300 HP)
+  - And a lump of **Coal**, which does nothing
+  - Thanks to Ayanee_Ksh for the gift icon
+
+### Elden Drift
+
+- The **Red Shell** now **explodes** on its target after its damage, and the **Lightning** sets off the same explosion before it slows and shrinks: it staggers the victim, without hurting them further or anyone around. The **Banana** makes its victim slip
+- The item banners no longer darken the top of the screen: a soft band sits behind the banner alone
+
+### Stats
+
+- **Daily Seeds now count in your profile's Mode Stats** (runs and best time), like races
+
+### Website
+
+- **New skip**: Highroad Cave Skip
+
 ## [1.34.0] - 2026-11-20
 
 ### Elden Drift
