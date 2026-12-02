@@ -489,15 +489,21 @@ error, and its reports never read more than the gate's read. The room's memory g
 with the room, and `close_room` (a reset, a deletion) clears it; after a server
 restart, the holder's next report restores the phase.
 
-Besides the phase, no send is added for the music: the lists ride every `RelayInfo`
-already sent, in `auth_ok` and in each `relay_update`. That covers what starts or ends
-a fight: the gate into or out of a boss node, a counted kill, every baton move (a flip,
-a `relay_taken`, a take timer freeing the baton), every connection change (the
-holder's mod leaving or coming back), a member going out, and the team's finish. Both
-senders read an awaited take and the stored phase from the room's memory
-(`send_row_relay_updates`, and `_relay_info` for `auth_ok`, where a race with no room
-yet has neither). Nothing is stored in the database, and no web client is sent the
-lists.
+Besides the phase and one send below, none is added for the music: the lists ride every
+`RelayInfo` already sent, in `auth_ok` and in each `relay_update`. That covers what
+starts or ends a fight: the gate into or out of a boss node, a counted kill, every
+baton move (a flip, a `relay_taken`, a take timer freeing the baton), every connection
+change (the holder's mod leaving or coming back), a member going out, and the team's
+finish. One more send exists for the music alone: the update after a zone query that
+resolved for the holder, whether or not the zone changed. A death, a quit-out or a fast
+travel moves the team's zone with no gate or kill, so a holder who dies in a boss fight
+and respawns in an earlier zone must stop the theme of its waiting runners, and its
+return through the gate must start it again (a death can move the holder out of a boss
+node and back). Zone queries are rare and the message is small, so the update is not
+filtered on a change of the zone. Both senders read an awaited take and the stored
+phase from the room's memory (`send_row_relay_updates`, and `_relay_info` for
+`auth_ok`, where a race with no room yet has neither). Nothing is stored in the
+database, and no web client is sent the lists.
 
 ### One character per member
 
@@ -544,22 +550,22 @@ from one that does not, and a member whose mod never confirms simply reads
 `RaceRoom.relay_lock` serializes the operations above (and the take timer) per race, in
 memory. All but `relay_ready` and `relay_bound` read the team through `team_for_update`,
 which row-locks it (`SELECT ... FOR UPDATE`, a no-op on SQLite); `set_ready` reads only
-the member's team id, without a lock, and `confirm_bound` writes the member's row
-alone. The committing loads of the progress messages take the same row lock ("Progress and guards"), so a flip and a progress write of one team are
-ordered by the database. The lock order is always `relay_lock`, then the team row.
-The `relay_update` a progress message triggers (a teammate's first validation, the
-team's first report, a gate, a counted kill, a change of a fight's phase) is read and
-sent under `relay_section` too, once the message's own session is closed (so that
-order holds), as a flip's updates are: an update read before a flip's commit can
-therefore never reach a mod
-after the flip's `relay_take`, where it would name the giver as holder and make the
-receiver's mod give the take up. The lock is one per race, so it now also serializes
-the progress updates of every team of the race: a member socket that stalls (each send
-waits up to `SEND_TIMEOUT`, 5 s, before the socket is evicted) delays every team's
-updates and baton operations behind it.
-Teams and participants reference each other, and the ORM flushes a participant's
-UPDATE before a team's, so a transaction that writes rows of both tables locks its
-team rows explicitly first (`SELECT ... FOR UPDATE`), before it changes any member:
+the member's team id, without a lock, and `confirm_bound` writes the member's row alone.
+The committing loads of the progress messages take the same row lock ("Progress and
+guards"), so a flip and a progress write of one team are ordered by the database. The
+lock order is always `relay_lock`, then the team row. The `relay_update` a progress
+message triggers (a teammate's first validation, the team's first report, a gate, a
+counted kill, a change of a fight's phase) is read and sent under `relay_section` too,
+once the message's own session is closed (so that order holds), as a flip's updates are:
+an update read before a flip's commit can therefore never reach a mod after the flip's
+`relay_take`, where it would name the giver as holder and make the receiver's mod give
+the take up. The lock is one per race, so it now also serializes the progress updates of
+every team of the race: a member socket that stalls (each send waits up to
+`SEND_TIMEOUT`, 5 s, before the socket is evicted) delays every team's updates and baton
+operations behind it. Teams and participants reference each other, and the ORM flushes a
+participant's UPDATE before a team's, so a transaction that writes rows of both tables
+locks its team rows explicitly first (`SELECT ... FOR UPDATE`), before it changes any
+member:
 
 - one team through `team_for_update` or its twin `RelayModHandler._team_select`: the
   progress commits, `member_connection_changed`, `sync_offline_stamps`, `member_out`
@@ -643,23 +649,22 @@ carry every team's history. No progress load reads `character_state` (deferred).
   about once a second); the holder's `boss_phase` is noted there, the team's status,
   zone and history read again only when the report names a phase above 0 or the room
   holds one for the team (Baton, "Boss music"), and the holder's report then goes
-  through the shared handler, whose load
-  row-locks the team (`SELECT ... FOR UPDATE`) and checks the baton again before it
-  commits. An `event_flag` or a `zone_query` is decided the same way: a runner the
-  gate does not hear is acknowledged on the lock-free read (with the race's condition
-  error, as the shared handler sends it), so a slow waiting client never holds its
-  team's row for a send; the holder's is checked again in the locked load, and what
-  that handler answers the holder meanwhile (an acknowledgement, a condition error)
-  is held and sent once its session is closed (`RelayModHandler._progress_session`),
-  so a holder's stalled socket does not hold the row either. A flip
-  takes the same lock (Baton, "Ordering"), so progress from a runner who no longer
-  holds the baton is never applied. A holder whose `relay_take` is still
+  through the shared handler, whose load row-locks the team (`SELECT ... FOR UPDATE`)
+  and checks the baton again before it commits. An `event_flag` or a `zone_query` is
+  decided the same way: a runner the gate does not hear is acknowledged on the lock-free
+  read (with the race's condition error, as the shared handler sends it), so a slow
+  waiting client never holds its team's row for a send; the holder's is checked again in
+  the locked load, and what that handler answers the holder meanwhile (an
+  acknowledgement, a condition error) is held and sent once its session is closed
+  (`RelayModHandler._progress_session`), so a holder's stalled socket does not hold the
+  row either. A flip takes the same lock (Baton, "Ordering"), so progress from a runner
+  who no longer holds the baton is never applied. A holder whose `relay_take` is still
   unacknowledged is heard as a waiting runner (`awaiting_take`, read from the room's
-  memory, so the pre-read stays lock-free; Baton, "Before `relay_taken`"). Anyone
-  else's `event_flag` and `zone_query` are acknowledged (the mod replays them until
-  then) and recorded nowhere; their `status_update` only runs their own fresh-save gate and keeps
-  their own death counter ("Deaths" below), and no row is broadcast for it.
-  The legacy `finished` message is ignored.
+  memory, so the pre-read stays lock-free; Baton, "Before `relay_taken`"). Anyone else's
+  `event_flag` and `zone_query` are acknowledged (the mod replays them until then) and
+  recorded nowhere; their `status_update` only runs their own fresh-save gate and keeps
+  their own death counter ("Deaths" below), and no row is broadcast for it. The legacy
+  `finished` message is ignored.
 - **Fresh save for every member.** The team's first report, its first holder's,
   passes the team's gate (IGT at most 60 s, `MAX_FRESH_IGT_MS`): the team becomes
   PLAYING and that holder is validated. Any other member's first report once the

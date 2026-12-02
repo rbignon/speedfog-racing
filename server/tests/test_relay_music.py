@@ -37,6 +37,7 @@ from tests.relay_fixtures import (
     PROGRESS_TOTAL_LAYERS,
     RELAY_BLOCK,
     SECOND_FOG_FLAG,
+    START_GRACE,
     START_NODE,
     THIRD_FOG_FLAG,
     RelayModClient,
@@ -595,3 +596,16 @@ def test_a_new_holder_starts_the_fight_at_its_first_movement(relay_race, mods):
     _taken(receiver, _hand_off(giver, receiver))
     on = giver.receive_until("relay_update", lambda m: m["relay"]["music_flags"])
     assert on["relay"]["music_flags"] == [MUSIC_FLAG]
+
+
+def test_a_holder_who_respawns_out_of_the_arena_stops_the_music(relay_race, mods):
+    holder, mate = _fighting_mods(relay_race, mods)
+
+    # A death in the arena: the zone query resolves to the start node, which
+    # sends no gate, kill or baton move. The theme must still stop.
+    holder.send_zone_query(START_GRACE, igt_ms=25_000, message_id=5)
+    assert _next_music(mate) == []
+
+    # Through the gate again, the fight is back on.
+    holder.send_event_flag(FOG_FLAG, igt_ms=30_000, message_id=6)
+    assert _next_music(mate) == [MUSIC_FLAG]

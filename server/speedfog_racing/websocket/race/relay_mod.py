@@ -860,3 +860,11 @@ class RelayModHandler(RaceModHandler):
             await manager.broadcast_zone_history(
                 entity.race_id, entity.id, entity.zone_history or []
             )
+        # A zone query moves the team's zone with no gate or kill (a death, a
+        # quit-out, a fast travel), so the team's relay state is sent whether
+        # or not the zone changed. Under the relay section (see
+        # ``_handle_status_update``); the query's session is closed.
+        async with relay_section(entity.race_id):
+            await send_relay_updates(
+                self.session_maker, entity.race_id, entity.id, graph_json=graph
+            )
