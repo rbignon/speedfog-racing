@@ -464,3 +464,69 @@ def test_loot_is_reported_and_answers_nothing(bot: Bot) -> None:
     assert loot_line({**loot, "announce": None, "paid": True, "entries": []}) == (
         "loot: 0 entries, paid=True"
     )
+
+
+def reported(bot: Bot) -> dict[str, Any]:
+    (update,) = [m for m in tick(bot) if m["type"] == "status_update"]
+    return update
+
+
+def test_a_holder_bot_reports_the_phase_it_was_given(bot: Bot) -> None:
+    running(bot, info("holder"))
+    assert "boss_phase" not in reported(bot)
+    bot.boss_phase = 2
+    assert reported(bot)["boss_phase"] == 2
+
+
+def test_a_take_received_returns_the_phase_to_zero(bot: Bot) -> None:
+    running(bot, info("waiting"))
+    bot.boss_phase = 1
+    next_action(bot, TAKE)
+    assert bot.boss_phase == 0
+    assert "boss_phase" not in reported(bot)
+
+
+def test_a_bot_logs_its_music_flags_when_they_change(
+    bot: Bot, capsys: pytest.CaptureFixture[str]
+) -> None:
+    running(bot, info("waiting"))
+    capsys.readouterr()
+    music = info("waiting", music_flags=[1050292000, 1050292900])
+    next_action(bot, {"type": "relay_update", "relay": music})
+    out = capsys.readouterr().out
+    assert out.count("boss music") == 1
+    assert "[me] boss music: [1050292000, 1050292900]" in out
+    next_action(bot, {"type": "relay_update", "relay": music})
+    assert capsys.readouterr().out == ""
+    next_action(bot, {"type": "relay_update", "relay": info("waiting", music_flags=[])})
+    assert "[me] boss music: off" in capsys.readouterr().out
+
+
+def test_an_info_without_music_fields_reads_as_no_music(
+    bot: Bot, capsys: pytest.CaptureFixture[str]
+) -> None:
+    running(bot, info("waiting"))
+    assert bot.music_flags == []
+    assert "boss music" not in capsys.readouterr().out
+
+
+def test_the_phase_command_checks_its_arguments(
+    bot: Bot, capsys: pytest.CaptureFixture[str]
+) -> None:
+    console = Console("race", "ws://x", [], FAKE_STATE)
+    console.bots = {"me": bot}
+    running(bot, info("waiting"))
+    capsys.readouterr()
+    console.set_phase("ghost", "1")
+    console.set_phase("me", "3")
+    console.set_phase("me", "one")
+    assert bot.boss_phase == 0
+    console.set_phase("ME", "1")
+    assert bot.boss_phase == 1
+    assert "only while it holds the baton" in capsys.readouterr().out
+    running(bot, info("holder"))
+    console.set_phase("me", "2")
+    assert bot.boss_phase == 2
+    out = capsys.readouterr().out
+    assert "phase 2" in out
+    assert "only while" not in out

@@ -35,6 +35,10 @@ A console drives the bots:
     online BOT            connect BOT again
     mute BOT on|off       on: BOT ignores a `relay_take`, which exercises the
                           30 s acknowledgement timeout
+    phase BOT 0|1|2       the phase of the fight BOT reports while it holds the
+                          baton (how many of the boss's heat-up flags a mod reads
+                          raised); `walk`, `boss` and a take set it back to 0. A
+                          waiting bot prints the music flags the server sends it
     finish BOT            the holder sends the seed's finish event from wherever
                           it is (the server credits the final boss): its team
                           finishes even before the final layer, so it proves
@@ -160,6 +164,10 @@ class Bot:
     token: int | None = None
     bound: bool = False
     confirmed_token: int | None = None
+    # The phase of the fight the holder reports (0 to 2), and the boss music
+    # flags the server last listed for this bot (empty: no music).
+    boss_phase: int = 0
+    music_flags: list[int] = field(default_factory=list)
 
     def igt_now(self) -> int:
         return self.igt_ms + int((self.clock() - self.igt_at) * 1000)
@@ -190,6 +198,11 @@ def apply_info(bot: Bot, relay: dict[str, Any]) -> None:
     )
     if not bot.holder:
         bot.unacked_take = None
+    # An info of a server older than protocol 1.20 has no list: no music.
+    music = [int(f) for f in relay.get("music_flags") or []]
+    if music != bot.music_flags:
+        bot.music_flags = music
+        log(f"[{bot.name}] boss music: {music if music else 'off'}")
 
 
 def next_action(bot: Bot, message: dict[str, Any]) -> dict[str, Any] | None:
@@ -244,6 +257,7 @@ def next_action(bot: Bot, message: dict[str, Any]) -> dict[str, Any] | None:
             bot.unacked_take = message["handoff_id"]
             return None
         bot.holder = True
+        bot.boss_phase = 0
         bot.ready_sent = False
         bot.first_report = True
         bot.set_igt(message["igt_ms"])
@@ -286,7 +300,14 @@ def tick(bot: Bot) -> list[dict[str, Any]]:
             if bot.first_report:
                 bot.set_igt(bot.igt_ms)
             bot.first_report = False
-            sent.append({"type": "status_update", "igt_ms": igt, "death_count": 0})
+            report: dict[str, Any] = {
+                "type": "status_update",
+                "igt_ms": igt,
+                "death_count": 0,
+            }
+            if bot.boss_phase > 0:
+                report["boss_phase"] = bot.boss_phase
+            sent.append(report)
     elif not bot.validated:
         sent.append({"type": "status_update", "igt_ms": FRESH_IGT_MS, "death_count": 0})
     elif not bot.ready_sent:
@@ -710,6 +731,7 @@ class Console:
             return
         target, flag_id = gate
         if await self.flag(bot, flag_id):
+            bot.boss_phase = 0
             log(f"[{bot.name}] takes the gate {node} -> {target}")
 
     async def boss(self, bot: Bot) -> None:
@@ -723,6 +745,7 @@ class Console:
             log(f"[{bot.name}] {node} has no boss: leaving it counts the zone")
             return
         if await self.flag(bot, flag_id):
+            bot.boss_phase = 0
             log(f"[{bot.name}] killed the boss of {node}")
 
     async def finish(self, bot: Bot) -> None:
@@ -739,6 +762,19 @@ class Console:
             log(f"[{bot.name}] warning: {warning}")
         if await self.flag(bot, self.finish_flag):
             log(f"[{bot.name}] sent the finish event")
+
+    def set_phase(self, name: str, value: str) -> None:
+        """`phase BOT 0|1|2`: the phase the bot reports while it holds the
+        baton. Kept even when it does not hold it yet (set it, then take)."""
+        bot = self.bot(name)
+        if bot is None:
+            return
+        if value not in ("0", "1", "2"):
+            log(f"a phase is 0, 1 or 2, not {value!r}")
+            return
+        bot.boss_phase = int(value)
+        note = "" if bot.holder else " (sent only while it holds the baton)"
+        log(f"[{bot.name}] phase {value}{note}")
 
     async def status(self) -> None:
         from sqlalchemy import select
@@ -824,6 +860,8 @@ class Console:
                         await self.send_or_say(
                             bot, request_pass(bot, self.member_name(bot, args[1]))
                         )
+                elif cmd == "phase" and len(args) == 2:
+                    self.set_phase(args[0], args[1])
                 elif cmd == "mute" and len(args) == 2 and args[1] in ("on", "off"):
                     bot = self.bot(args[0])
                     if bot is not None:
