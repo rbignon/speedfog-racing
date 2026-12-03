@@ -1,11 +1,13 @@
 <script module lang="ts">
-  import type { GapSeries } from "$lib/layer-gaps";
+  import type { GapSeries, SwapMark } from "$lib/layer-gaps";
 
   export interface ChartLine {
     id: string;
     color: string;
     name: string;
     series: GapSeries;
+    /** A relay team's baton swaps; none on a solo runner. */
+    swaps?: SwapMark[];
   }
 </script>
 
@@ -51,6 +53,7 @@
   const PLOT_HEIGHT = HEIGHT - TOP - BOTTOM;
   const SKULL_SIZE = 12;
   const TERMINUS_HALF = 6;
+  const SWAP_HALF = 4;
 
   let svgEl: SVGSVGElement | undefined = $state();
   let frameWidth = $state(0);
@@ -205,6 +208,24 @@
                 y={markY - 4}>{mark.count}</text
               >
             {/if}
+          {/each}
+        {/each}
+
+        <!-- A swap diamond hangs below its line, the death skull sits above
+             it: the two never overlap on one segment. -->
+        {#each lines as line (line.id)}
+          {#each line.swaps ?? [] as mark (mark.layer)}
+            {@const markX = px(layerXs[mark.layer])}
+            {@const markY = y(mark.gapMs) + SWAP_HALF + 2}
+            <path
+              class="swap"
+              d="M{markX} {markY - SWAP_HALF}L{markX +
+                SWAP_HALF} {markY}L{markX} {markY + SWAP_HALF}L{markX -
+                SWAP_HALF} {markY}Z"
+              fill={line.color}
+            >
+              <title>{mark.labels.join("\n")}</title>
+            </path>
           {/each}
         {/each}
 

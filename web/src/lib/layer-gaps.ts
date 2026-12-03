@@ -11,6 +11,7 @@
  */
 
 import type { ZoneHistoryEntry } from "$lib/zone-history";
+import type { RelayHandoff } from "$lib/relay";
 import { isOutOfRace } from "$lib/format";
 import { BASE_GAP, NODE_AREA } from "$lib/dag/constants";
 
@@ -315,6 +316,41 @@ export function gapSeries(
     }
   });
   return { points, deathMarks, terminus: isOutOfRace(timeline.status) };
+}
+
+export interface SwapMark {
+  layer: number;
+  gapMs: number;
+  /** One "Giver -> Taker" per handoff on the layer, in order. */
+  labels: string[];
+}
+
+/**
+ * A relay team's baton swaps, one mark per layer holding a handoff. The mark
+ * sits on the layer's segment middle when both its ends are known, else on
+ * the entry gap; a layer with no known entry gap, or an unknown node, has none.
+ */
+export function swapMarks(
+  handoffs: readonly RelayHandoff[],
+  nodeLayers: Map<string, number>,
+  gaps: (number | null)[],
+): SwapMark[] {
+  const byLayer = new Map<number, string[]>();
+  for (const h of handoffs) {
+    const layer = nodeLayers.get(h.nodeId);
+    if (layer === undefined || gaps[layer] == null) continue;
+    const label = `${h.from ?? "?"} \u2192 ${h.to}`;
+    const labels = byLayer.get(layer);
+    if (labels) labels.push(label);
+    else byLayer.set(layer, [label]);
+  }
+  return [...byLayer]
+    .sort((a, b) => a[0] - b[0])
+    .map(([layer, labels]) => {
+      const from = gaps[layer]!;
+      const to = gaps[layer + 1];
+      return { layer, gapMs: to == null ? from : (from + to) / 2, labels };
+    });
 }
 
 export interface NodeFieldStats {

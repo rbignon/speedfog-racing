@@ -13,6 +13,7 @@ import {
   layerAtX,
   selectionGaps,
   stepLayer,
+  swapMarks,
 } from "$lib/layer-gaps";
 import type { ZoneHistoryEntry } from "$lib/zone-history";
 
@@ -1012,5 +1013,53 @@ describe("boss kill times", () => {
         cols,
       );
     });
+  });
+});
+
+describe("swapMarks", () => {
+  const layers = new Map([
+    ["a", 2],
+    ["b", 2],
+    ["c", 4],
+    ["d", 1],
+  ]);
+  const gaps = [0, 1000, 2000, 4000, 5000];
+  const h = (nodeId: string, from: string | null, to: string) => ({
+    nodeId,
+    igtMs: 1,
+    from,
+    to,
+  });
+
+  it("groups a layer's handoffs on its segment middle, or its entry on the last layer", () => {
+    expect(
+      swapMarks(
+        [
+          h("a", "Alice", "Bob"),
+          h("b", "Bob", "Carol"),
+          h("c", "Carol", "Alice"),
+        ],
+        layers,
+        gaps,
+      ),
+    ).toEqual([
+      { layer: 2, gapMs: 3000, labels: ["Alice → Bob", "Bob → Carol"] },
+      { layer: 4, gapMs: 5000, labels: ["Carol → Alice"] },
+    ]);
+  });
+
+  it("skips a layer with no gap or an unknown node, and names an unknown giver", () => {
+    expect(
+      swapMarks([h("d", "A", "B"), h("zz", "A", "B")], layers, [
+        0,
+        null,
+        2,
+        3,
+        4,
+      ]),
+    ).toEqual([]);
+    expect(swapMarks([h("a", null, "Bob")], layers, gaps)[0].labels).toEqual([
+      "? → Bob",
+    ]);
   });
 });

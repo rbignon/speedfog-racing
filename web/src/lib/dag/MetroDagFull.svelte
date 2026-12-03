@@ -42,6 +42,7 @@
     computeFieldStats,
     computeKillStats,
     gapSeries,
+    swapMarks,
     pickTimelines,
     selectionGaps,
     type RunnerTimeline,
@@ -55,7 +56,11 @@
     parseNodeLayers,
   } from "./popupData";
   import type { NodePopupData } from "./popupData";
-  import { relayNames, relaySharedZones } from "$lib/relay";
+  import {
+    relayHandoffs as relayHandoffsOf,
+    relayNames,
+    relaySharedZones,
+  } from "$lib/relay";
 
   interface Props {
     graphJson: Record<string, unknown>;
@@ -352,14 +357,28 @@
   );
   // Timelines, looks and gaps all come from the same participants, so every
   // selected id has each of them.
-  let chartLines: ChartLine[] = $derived(
-    [...selectedTimelines].map(([id, timeline]) => ({
-      id,
-      color: runnerLooks.get(id)!.color,
-      name: runnerLooks.get(id)!.name,
-      series: gapSeries(timeline, selectionGapRows.get(id)!),
-    })),
-  );
+  // A team row's baton swaps (relay races only; a solo row has none). Read
+  // through pathParticipants and relayNameMap, so a tick recomputes nothing.
+  let chartLines: ChartLine[] = $derived.by(() => {
+    const rows = new Map(pathParticipants.map((p) => [p.id, p]));
+    return [...selectedTimelines].map(([id, timeline]) => {
+      const gaps = selectionGapRows.get(id)!;
+      const row = rows.get(id);
+      return {
+        id,
+        color: runnerLooks.get(id)!.color,
+        name: runnerLooks.get(id)!.name,
+        series: gapSeries(timeline, gaps),
+        swaps: row?.relay_members
+          ? swapMarks(
+              relayHandoffsOf(row.zone_history, relayNameMap),
+              nodeLayers,
+              gaps,
+            )
+          : undefined,
+      };
+    });
+  });
   let layerXs = $derived(layout.layerX);
   // The only comparison input read on every tick: a playing runner's live
   // IGT, for its time so far on the shown layer.

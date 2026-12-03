@@ -85,6 +85,11 @@ layer and the per-layer view is always defined.
   the charter skull on the layer's segment (count beside it above one). A
   runner out of the race ends on a terminus bar; a playing runner's line
   stops at the entry of its current layer.
+- On a relay race, a selected team's baton swaps show as a small diamond in
+  the line's color, hanging below the line at the segment's middle of the
+  layer where runners swapped (`swapMarks`, from `relayHandoffs`; a solo
+  row has none). Its tooltip lists each "Giver -> Taker" of the layer, one
+  per line. The skull sits above the line, so the two never overlap.
 - The chart follows the map's horizontal pan and zoom. `ZoomableSvg` binds
   out its view: `zoom` and `panX`, plus how it renders layout units,
   `viewScale` (pixels per unit, measured on its own svg) and `viewOriginX`
