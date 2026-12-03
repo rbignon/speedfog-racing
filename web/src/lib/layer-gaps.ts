@@ -328,7 +328,9 @@ export interface SwapMark {
 /**
  * A relay team's baton swaps, one mark per layer holding a handoff. The mark
  * sits on the layer's segment middle when both its ends are known, else on
- * the entry gap; a layer with no known entry gap, or an unknown node, has none.
+ * the entry gap (an open layer, a playing team's current one or an out team's
+ * last, has no end: its mark sits at the entry gap at the column centre, past
+ * the line's end, where deaths skip it); a layer with no known entry gap, or an unknown node, has none.
  */
 export function swapMarks(
   handoffs: readonly RelayHandoff[],

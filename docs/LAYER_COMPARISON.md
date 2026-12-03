@@ -88,7 +88,9 @@ layer and the per-layer view is always defined.
 - On a relay race, a selected team's baton swaps show as a small diamond in
   the line's color, hanging below the line at the segment's middle of the
   layer where runners swapped (`swapMarks`, from `relayHandoffs`; a solo
-  row has none). Its tooltip lists each "Giver -> Taker" of the layer, one
+  row has none). On an open layer (a playing team's current layer, an out
+  team's last one) the line stops at the entry, so the mark falls back to the
+  entry gap at the column centre, past the line's end; deaths skip open layers. Its tooltip lists each "Giver -> Taker" of the layer, one
   per line. The skull sits above the line, so the two never overlap.
 - The chart follows the map's horizontal pan and zoom. `ZoomableSvg` binds
   out its view: `zoom` and `panX`, plus how it renders layout units,
