@@ -105,8 +105,9 @@
      * mode. */
     layerGaps?: boolean;
     /** On a relay race, mark each zone where two or more runners of a team
-     * played, in the team's color, with the number of runners. Off by
-     * default. */
+     * played, in the team's color, with the number of runners, and show the
+     * baton swaps on the gap chart's team lines (`layerGaps`). The names both
+     * need are only computed while this is on. Off by default. */
     relayHandoffs?: boolean;
     onzonecodex?: (
       nodeId: string,
@@ -1032,6 +1033,7 @@
             m.slot * (r * 2 + 1)} {node.y +
             nodeRadius(node) * nodeScale * 0.7 +
             r})"
+          class:handoff-dimmed={hasHighlight && !highlightIds!.has(m.teamId)}
           opacity={hasHighlight && !highlightIds!.has(m.teamId) ? 0 : 1}
         >
           <circle {r} fill={BG_COLOR} stroke={m.color} stroke-width="2" />
@@ -1214,6 +1216,10 @@
   .handoff-mark {
     pointer-events: auto;
     transition: opacity 200ms ease;
+  }
+
+  .handoff-mark.handoff-dimmed {
+    pointer-events: none;
   }
 
   .handoff-count {

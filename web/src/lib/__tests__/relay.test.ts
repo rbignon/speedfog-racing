@@ -704,6 +704,46 @@ describe("who played a zone", () => {
     expect(relayHandoffs(undefined, names)).toEqual([]);
   });
 
+  it("a take followed by the receiver's re-entry of the node counts once", () => {
+    const history = [
+      { node_id: "x", igt_ms: 0, type: "spawn", runner_id: "r1" },
+      {
+        node_id: "x",
+        igt_ms: 5000,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [{ runner_id: "r2", igt_ms: 9000 }],
+      },
+      { node_id: "x", igt_ms: 9100, type: "fog", runner_id: "r2" },
+    ];
+    expect(relayZoneRunners(history, names).get("x")).toEqual(["Alice", "Bob"]);
+    expect(relayHandoffs(history, names)).toEqual([
+      { nodeId: "x", igtMs: 9000, from: "Alice", to: "Bob" },
+    ]);
+    expect(relaySharedZones(history, names)).toEqual([
+      { nodeId: "x", runners: ["Alice", "Bob"], distinct: 2 },
+    ]);
+  });
+
+  it("a history from before the take record names both runners, no handoff", () => {
+    const history = [
+      { node_id: "x", igt_ms: 5000, type: "fog", runner_id: "r1" },
+      { node_id: "x", igt_ms: 9100, type: "fog", runner_id: "r2" },
+    ];
+    expect(relayZoneRunners(history, names).get("x")).toEqual(["Alice", "Bob"]);
+    expect(relayHandoffs(history, names)).toEqual([]);
+  });
+
+  it("skips an entry whose own runner is not a member", () => {
+    const history = [
+      { node_id: "x", igt_ms: 0, type: "fog", runner_id: "ghost" },
+      { node_id: "y", igt_ms: 1000, type: "fog", runner_id: "r1" },
+    ];
+    const runners = relayZoneRunners(history, names);
+    expect(runners.has("x")).toBe(false);
+    expect(runners.get("y")).toEqual(["Alice"]);
+  });
+
   it("skips unknown ids and never reads a backtrack's runner", () => {
     const history = [
       { node_id: "a", igt_ms: 0, type: "fog", runner_id: "r1" },

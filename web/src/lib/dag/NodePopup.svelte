@@ -183,6 +183,7 @@
             ></span>
             <span
               class="visitor-name"
+              class:visitor-team={visitor.runners?.length}
               class:visitor-backed={visitor.outcome === "backed"}
               class:visitor-abandoned={visitor.outcome === "abandoned" ||
                 (visitor.outcome === "playing" && data.raceFinished)}
@@ -446,6 +447,15 @@
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+  }
+
+  /* A relay team's line carries the runners' names, its payload: wrap it
+     instead of cutting it (a solo line keeps its single-line ellipsis). */
+  .visitor-name.visitor-team {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 
   .visitor-runner {

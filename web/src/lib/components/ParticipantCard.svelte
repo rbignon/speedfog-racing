@@ -12,7 +12,7 @@
     streamUrl?: string | null;
     canRemove?: boolean;
     onRemove?: () => void;
-    /** Tooltip of the cross (a relay race's cross opens a move menu). */
+    /** Tooltip of the remove button (the cross, or a relay race's three-dot menu). */
     removeTitle?: string;
     /** Glyph of the button: a cross, or a three-dot menu button. */
     removeIcon?: "cross" | "menu";
