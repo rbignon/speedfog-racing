@@ -2170,6 +2170,13 @@ async def start_race(
         graph_json=race.seed.graph_json if race.seed else None,
         countdown_seconds=settings.countdown_seconds,
         reveal_exits=race.mode == RunMode.SET_SEED,
+        # A relay race: only each team's holder gets the start zone, a runner
+        # waiting for the baton shows no exits.
+        zone_update_to=(
+            {t.holder_id for t in race.relay_teams if t.holder_id is not None}
+            if race.is_relay
+            else None
+        ),
     )
     # Push the refreshed RaceInfo (race_ends_at, etc.) so mods that authed
     # while the race was in setup pick up the now-populated deadlines without

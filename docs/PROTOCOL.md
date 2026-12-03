@@ -490,7 +490,7 @@ Generic error during the message loop (not auth phase). Sent when a gameplay mes
 
 #### `race_start`
 
-Race has started. Followed immediately by a `zone_update` unicast for the start node. Includes `countdown_seconds` for a cosmetic countdown before the race effectively begins. During the countdown period, the server rejects `event_flag` messages. Clients should display a countdown (N→1→GO!) and delay event flag / status update sending. When `countdown_seconds` is `0`, there is no countdown (backward compatible).
+Race has started. Followed immediately by a `zone_update` unicast for the start node (on a relay race, to each team's holder only). Includes `countdown_seconds` for a cosmetic countdown before the race effectively begins. During the countdown period, the server rejects `event_flag` messages. Clients should display a countdown (N→1→GO!) and delay event flag / status update sending. When `countdown_seconds` is `0`, there is no countdown (backward compatible).
 
 ```json
 {

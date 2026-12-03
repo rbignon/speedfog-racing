@@ -5,7 +5,7 @@ import json
 import logging
 import time
 import uuid
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
@@ -1476,11 +1476,15 @@ async def broadcast_race_start(
     graph_json: dict[str, Any] | None = None,
     countdown_seconds: int = 0,
     reveal_exits: bool = False,
+    zone_update_to: Collection[uuid.UUID] | None = None,
 ) -> None:
     """Broadcast race start to all connections (mods + spectators).
 
     ``reveal_exits`` (a Set Seed race) names every exit of the start node's
     zone_update, as the mod handler does for the zones after it.
+    ``zone_update_to`` limits that zone_update to the mods of those
+    participants (a relay race: its team holders); None sends it to every
+    connected mod.
     """
     room = manager.get_room(race_id)
     if room:
@@ -1494,6 +1498,8 @@ async def broadcast_race_start(
             if start_node:
                 defeat_flag = node_defeat_flag(extract_boss_flags(graph_json), start_node)
                 for conn in room.mods.values():
+                    if zone_update_to is not None and conn.participant_id not in zone_update_to:
+                        continue
                     msg = compute_zone_update(
                         start_node,
                         graph_json,

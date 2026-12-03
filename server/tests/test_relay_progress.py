@@ -519,3 +519,39 @@ def test_a_disqualified_team_leaves_its_other_members_abandoned():
         ParticipantStatus.ABANDONED,
     )
     assert teammate.igt_ms == 100_000
+
+
+def test_the_start_zone_goes_to_the_holders_only(integration_db, integration_client):
+    """A runner waiting for the baton shows no exits at the Roundtable Hold."""
+    relay_race = setup_relay_race(integration_db)
+    race_id = relay_race["race_id"]
+    mods: dict[str, RelayModClient] = {}
+    try:
+        for team in relay_race["teams"]:
+            for member in team["members"]:
+                mod = RelayModClient.connect(
+                    integration_client, race_id, member["mod_token"], member["participant_id"]
+                )
+                mods[member["participant_id"]] = mod
+                assert mod.auth(protocol_version="1.19")["type"] == "auth_ok"
+        response = integration_client.post(
+            f"/api/races/{race_id}/start",
+            headers={"Authorization": f"Bearer {relay_race['organizer'].api_token}"},
+        )
+        assert response.status_code == 200, response.json()
+        for team in relay_race["teams"]:
+            holder = mods[team["members"][0]["participant_id"]]
+            assert holder.receive_until("zone_update")["node_id"] == START_NODE
+            for member in team["members"][1:]:
+                waiting = mods[member["participant_id"]]
+                waiting.receive_until(
+                    "relay_update", lambda m: m["relay"]["team_status"] == "ready"
+                )
+                seen = waiting.skipped
+                barrier(waiting)
+                seen += waiting.skipped
+                assert not [m for m in seen if m.get("type") == "zone_update"]
+    finally:
+        # An open socket would hold the test client's shutdown forever.
+        for mod in mods.values():
+            mod.close()
