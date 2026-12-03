@@ -19,6 +19,7 @@ import {
   relayMemberState,
   relayHandoffs,
   relayRuleLine,
+  relaySharedZones,
   relayZoneRunners,
   relayRunnerRows,
   relayStartBlocker,
@@ -719,5 +720,47 @@ describe("who played a zone", () => {
     expect(runners.get("b")).toEqual(["Alice"]);
     expect(runners.get("a")).toEqual(["Alice"]);
     expect(relayHandoffs(history, names)).toEqual([]);
+  });
+});
+
+describe("relaySharedZones", () => {
+  const names = new Map([
+    ["r1", "Alice"],
+    ["r2", "Bob"],
+  ]);
+
+  it("lists only zones played by two distinct runners, counting each once", () => {
+    const history = [
+      { node_id: "a", igt_ms: 0, type: "spawn", runner_id: "r1" },
+      {
+        node_id: "b",
+        igt_ms: 5000,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [
+          { runner_id: "r2", igt_ms: 9000 },
+          { runner_id: "r1", igt_ms: 9500 },
+        ],
+      },
+      { node_id: "c", igt_ms: 12000, type: "fog", runner_id: "r1" },
+    ];
+    expect(relaySharedZones(history, names)).toEqual([
+      { nodeId: "b", runners: ["Alice", "Bob", "Alice"], distinct: 2 },
+    ]);
+  });
+
+  it("a solo history, a self-retake and a missing history have none", () => {
+    const retake = [
+      {
+        node_id: "b",
+        igt_ms: 0,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [{ runner_id: "r1", igt_ms: 9000 }],
+      },
+    ];
+    expect(relaySharedZones(retake, names)).toEqual([]);
+    expect(relaySharedZones([{ node_id: "a", igt_ms: 0 }], names)).toEqual([]);
+    expect(relaySharedZones(null, names)).toEqual([]);
   });
 });

@@ -1696,6 +1696,7 @@
                 {raceStatus}
                 highlightIds={selectedParticipantIds}
                 layerGaps
+                relayHandoffs={isRelay}
                 myParticipantId={myWsParticipantId}
                 onzonecodex={showChatSidebar ? openZoneCodex : undefined}
               />
@@ -1708,6 +1709,7 @@
                 {raceStatus}
                 highlightIds={selectedParticipantIds}
                 layerGaps
+                relayHandoffs={isRelay}
                 focusNodeId={highlightFocusNodeId}
                 myParticipantId={myWsParticipantId}
                 onzonecodex={showChatSidebar ? openZoneCodex : undefined}

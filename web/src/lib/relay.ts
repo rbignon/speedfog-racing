@@ -399,6 +399,21 @@ export function relayZoneRunners(
   return out;
 }
 
+/** The nodes where two or more distinct runners played, with the runners in
+ * play order (a runner who came back is listed again: "Alice, Bob, Alice"),
+ * and the count of distinct ones, in the order the zones were first played. */
+export function relaySharedZones(
+  history: readonly ZoneHistoryEntry[] | null | undefined,
+  names: ReadonlyMap<string, string>,
+): { nodeId: string; runners: string[]; distinct: number }[] {
+  const out: { nodeId: string; runners: string[]; distinct: number }[] = [];
+  for (const [nodeId, runners] of relayZoneRunners(history, names)) {
+    const distinct = new Set(runners).size;
+    if (distinct >= 2) out.push({ nodeId, runners, distinct });
+  }
+  return out;
+}
+
 export interface RelayHandoff {
   nodeId: string;
   igtMs: number;

@@ -55,6 +55,7 @@
     parseNodeLayers,
   } from "./popupData";
   import type { NodePopupData } from "./popupData";
+  import { relayNames, relaySharedZones } from "$lib/relay";
 
   interface Props {
     graphJson: Record<string, unknown>;
@@ -98,6 +99,10 @@
      * default so overlays and cast scenes never show it; ignored in follow
      * mode. */
     layerGaps?: boolean;
+    /** On a relay race, mark each zone where two or more runners of a team
+     * played, in the team's color, with the number of runners. Off by
+     * default. */
+    relayHandoffs?: boolean;
     onzonecodex?: (
       nodeId: string,
       displayName: string,
@@ -127,6 +132,7 @@
     keepMarkSize = false,
     myParticipantId = null,
     layerGaps = false,
+    relayHandoffs = false,
     onzonecodex,
   }: Props = $props();
 
@@ -203,6 +209,9 @@
     | "twitch_username"
     | "status"
     | "igt_ms"
+    // Only whether a row is a team (never reassigned on a live row), not its
+    // members' fields: those are read through relayNameMap.
+    | "relay_members"
   >;
   let pathSnapshot: PathInput[] = [];
   let pathParticipants: PathInput[] = $derived.by(() => {
@@ -225,6 +234,57 @@
     if (unchanged) return prev;
     pathSnapshot = participants;
     return participants;
+  });
+
+  // Participant id to name over every team row's members, for the handoff
+  // markers. The previous Map comes back while the id/name pairs are the same,
+  // so a member's online, ready, zones or is_live change recomputes nothing
+  // downstream. Costs a scan of the rows per tick, on a relay map only.
+  let relayNameKey = "";
+  let relayNameMapPrev = new Map<string, string>();
+  let relayNameMap: Map<string, string> = $derived.by(() => {
+    if (!relayHandoffs) return relayNameMapPrev;
+    const members = participants.flatMap((p) => p.relay_members ?? []);
+    const key = members.map((m) => `${m.participant_id}=${m.name}`).join("\n");
+    if (key === relayNameKey) return relayNameMapPrev;
+    relayNameKey = key;
+    relayNameMapPrev = relayNames(members);
+    return relayNameMapPrev;
+  });
+
+  // One marker per team per zone where two or more distinct runners played.
+  // Moves only with a zone history (through pathParticipants) or the names.
+  interface HandoffMark {
+    key: string;
+    nodeId: string;
+    teamId: string;
+    slot: number;
+    color: string;
+    count: number;
+    runners: string;
+  }
+  let handoffMarks: HandoffMark[] = $derived.by(() => {
+    if (!relayHandoffs) return [];
+    const marks: HandoffMark[] = [];
+    const slots = new Map<string, number>();
+    for (const p of pathParticipants) {
+      if (!p.relay_members) continue;
+      const color = PLAYER_COLORS[p.color_index % PLAYER_COLORS.length];
+      for (const z of relaySharedZones(p.zone_history, relayNameMap)) {
+        const slot = slots.get(z.nodeId) ?? 0;
+        slots.set(z.nodeId, slot + 1);
+        marks.push({
+          key: `${p.id}:${z.nodeId}`,
+          nodeId: z.nodeId,
+          teamId: p.id,
+          slot,
+          color,
+          count: z.distinct,
+          runners: z.runners.join(", "),
+        });
+      }
+    }
+    return marks;
   });
 
   let nodeLayers = $derived(parseNodeLayers(graphJson));
@@ -628,6 +688,7 @@
     return short.slice(0, labelMaxChars - 1) + "\u2026";
   }
 
+  const HANDOFF_MARK_RADIUS = 7;
   const ANON_RADIUS = 7;
   const ANON_COLOR = "#A0A0A0";
 
@@ -938,6 +999,36 @@
     </g>
   {/each}
 
+  <!-- Handoff markers: a zone several runners of a team played -->
+  {#if !follow}
+    {#each handoffMarks as m (m.key)}
+      {@const node = nodeMap.get(m.nodeId)}
+      {#if node}
+        {@const r = HANDOFF_MARK_RADIUS * nodeScale}
+        <g
+          class="handoff-mark"
+          transform="translate({node.x +
+            nodeRadius(node) * nodeScale * 0.7 +
+            r +
+            m.slot * (r * 2 + 1)} {node.y +
+            nodeRadius(node) * nodeScale * 0.7 +
+            r})"
+          opacity={hasHighlight && !highlightIds!.has(m.teamId) ? 0 : 1}
+        >
+          <circle {r} fill={BG_COLOR} stroke={m.color} stroke-width="2" />
+          <text
+            text-anchor="middle"
+            dominant-baseline="central"
+            font-size={r * 1.3}
+            fill={m.color}
+            class="handoff-count">{m.count}</text
+          >
+          <title>{m.runners}</title>
+        </g>
+      {/if}
+    {/each}
+  {/if}
+
   <!-- Live dots or static final dots -->
   {#if showLiveDots}
     <LivePlayerDots
@@ -1099,6 +1190,16 @@
 
   .player-path {
     transition: opacity 200ms ease;
+  }
+
+  .handoff-mark {
+    pointer-events: auto;
+    transition: opacity 200ms ease;
+  }
+
+  .handoff-count {
+    font-weight: 700;
+    pointer-events: none;
   }
 
   .player-dot {
