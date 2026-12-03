@@ -755,6 +755,14 @@ async def update_race(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a relay race")
         if request.relay_team_size is not None:
             await lock_race_teams(db, race.id)
+            # A start may have committed while this waited on the locks: decide
+            # on the status as it stands now, with the same answer as above.
+            current = (await db.execute(select(Race.status).where(Race.id == race.id))).scalar_one()
+            if current != RaceStatus.SETUP:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="relay_team_size can only be edited in SETUP status",
+                )
             largest = (
                 await db.execute(
                     select(func.count(Participant.id))

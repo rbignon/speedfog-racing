@@ -797,8 +797,57 @@ async def test_the_team_size_patch_locks_the_teams_before_counting(
     assert seen.index("lock") < seen.index("count")
 
 
+async def test_a_start_landing_during_the_team_size_patch_refuses_it(
+    rt_client, rt_session, organizer, alice, bob, monkeypatch
+):
+    """The race was loaded in SETUP, then a start commits while the PATCH waits
+    on the team locks: the new size must not land on a running race."""
+    from speedfog_racing.api import races as races_api
+
+    race = await _race(rt_session, organizer, [[alice], [bob]], team_size=3)
+    real_lock = races_api.lock_race_teams
+
+    async def lock_then_start(db, race_id):
+        teams = await real_lock(db, race_id)
+        async with rt_session() as other:
+            started = (await other.execute(select(Race).where(Race.id == race_id))).scalar_one()
+            started.status = RaceStatus.RUNNING
+            await other.commit()
+        return teams
+
+    monkeypatch.setattr(races_api, "lock_race_teams", lock_then_start)
+    async with rt_client as client:
+        refused = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+    assert refused.status_code == 400
+    assert refused.json()["detail"] == "relay_team_size can only be edited in SETUP status"
+    async with rt_session() as db:
+        size = (await db.execute(select(Race.relay_team_size).where(Race.id == race.id))).scalar()
+    assert size == 3
+
+
+async def test_a_size_only_patch_broadcasts_the_race_info(
+    rt_client, rt_session, organizer, alice, bob, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    from speedfog_racing.api import races as races_api
+
+    broadcast = AsyncMock()
+    monkeypatch.setattr(races_api, "broadcast_race_info_update", broadcast)
+    race = await _race(rt_session, organizer, [[alice], [bob]], team_size=3)
+    async with rt_client as client:
+        changed = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+    assert changed.status_code == 200
+    assert broadcast.await_count == 1
+    assert broadcast.await_args.args[0].relay_team_size == 2
+
+
 async def test_placement_reads_the_team_size_under_the_team_lock(
-    rt_session, organizer, bob, carol, dave
+    rt_session, organizer, bob, carol, dave, monkeypatch
 ):
     """A size lowered by another session after this one loaded the race still
     applies to the placement."""
@@ -816,9 +865,23 @@ async def test_placement_reads_the_team_size_under_the_team_lock(
         late = Participant(race_id=race.id, user_id=dave.id, color_index=0)
         a.add(late)
         await a.flush()
+        seen: list[str] = []
+        real_execute = AsyncSession.execute
+
+        async def spy(self, statement, *args, **kwargs):
+            text = str(statement)
+            if getattr(statement, "_for_update_arg", None) is not None:
+                seen.append("lock")
+            elif "relay_team_size" in text and "FROM races" in text:
+                seen.append("size")
+            return await real_execute(self, statement, *args, **kwargs)
+
+        monkeypatch.setattr(AsyncSession, "execute", spy)
         with pytest.raises(HTTPException) as refused:
             await place_in_team(
                 a, loaded, late, RelayTeamChoice(relay_team_id=team.id), by_organizer=False
             )
         assert refused.value.status_code == 409
         assert refused.value.detail == "Team is full"
+        assert "lock" in seen and "size" in seen
+        assert seen.index("lock") < seen.index("size")
