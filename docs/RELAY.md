@@ -328,6 +328,16 @@ then goes back to them.
   The awaited take is forgotten once that write is done, not before: after a write
   the database refused, the receiver's next `relay_taken` (its mod answers the take
   sent again at a reconnection) still ends the handoff.
+  The take is also recorded on the team's history, on both paths, in the same commit
+  as the late path's `baton_free` change: the restart zone's last non-backtrack
+  `zone_history` entry (the node of `entry_flag_id`, the start node before any gate;
+  `relay_restart_node`) gains `{runner_id, igt_ms}` at the end of its `relay_takes`
+  list (`record_relay_take`: entries copied, never mutated), `runner_id` being the
+  receiver and `igt_ms` the team's IGT at the flip. A handoff inside a zone writes no
+  entry of its own (the receiver restarts the same zone), so `relay_takes` is the
+  only trace of where the swaps happened. Spectators get a `zone_history` snapshot
+  for the team's id, before the leaderboard broadcast. No entry of the zone (a
+  history that does not hold it) records nothing.
 - **Timer**: a take still pending after 30 s sets `baton_free`, sends
   `relay_update` and broadcasts the leaderboard (the team's row stops naming a
   holder): any teammate under their cap, the giver and the receiver included,

@@ -208,6 +208,44 @@ def test_handoff_sequence(integration_client, relay_race, mods):
         spectator.close()
 
 
+def test_an_acknowledged_take_is_recorded_on_the_restart_zone(integration_client, relay_race, mods):
+    holder, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(holder, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    # The giver played on since its last report.
+    patch_team(relay_race, last_igt_change_at=datetime.now(UTC) - timedelta(minutes=2))
+    spectator = connect_spectator(integration_client, relay_race["race_id"])
+    try:
+        take = _hand_off(holder, target, igt_ms=125_000)
+        _taken(target, take)
+
+        expected = [{"runner_id": target.participant_id, "igt_ms": 125_000}]
+        entry = [e for e in load_team(relay_race).zone_history if e["node_id"] == BOSS_NODE][-1]
+        assert entry["relay_takes"] == expected
+        message = spectator.receive_until(
+            "zone_history", lambda m: m["participant_id"] == relay_race["teams"][0]["id"]
+        )
+        assert message["history"][-1]["relay_takes"] == expected
+    finally:
+        spectator.close()
+
+
+def test_a_late_take_is_recorded_too(monkeypatch, relay_race, mods):
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(giver, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    take = _hand_off(giver, target, igt_ms=5_000)
+    target.receive_until("relay_update", lambda m: m["relay"]["baton_free_in_s"] == 0)
+
+    _taken(target, take)
+
+    team = load_team(relay_race)
+    assert team.baton_free is False
+    entry = [e for e in team.zone_history if e["node_id"] == BOSS_NODE][-1]
+    assert entry["relay_takes"] == [{"runner_id": target.participant_id, "igt_ms": team.igt_ms}]
+
+
 def test_handoff_before_any_gate_warps_to_the_chapel(relay_race, mods):
     holder, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
     _make_receiver(target)

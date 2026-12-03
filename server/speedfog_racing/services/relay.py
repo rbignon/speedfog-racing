@@ -775,3 +775,24 @@ async def load_relay_row(
         .order_by(Participant.created_at)
     )
     return relay_team_row(team, list(result.scalars().all()), graph_json)
+
+
+def record_relay_take(
+    history: Sequence[Mapping[str, Any]] | None, node_id: str, runner_id: str, igt_ms: int
+) -> list[dict[str, Any]] | None:
+    """``history`` with an acknowledged take noted on the zone it restarts: the
+    last non-backtrack entry of ``node_id`` gains ``{"runner_id", "igt_ms"}`` at
+    the end of its ``relay_takes`` list. Entries are copied, never mutated.
+    None when the history has no such entry."""
+    entries = history or ()
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
+        if entry.get("node_id") != node_id or entry.get("type", "fog") == "backtrack":
+            continue
+        takes = [*entry.get("relay_takes", ()), {"runner_id": runner_id, "igt_ms": igt_ms}]
+        return [
+            *(dict(e) for e in entries[:index]),
+            {**entry, "relay_takes": takes},
+            *(dict(e) for e in entries[index + 1 :]),
+        ]
+    return None

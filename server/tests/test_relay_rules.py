@@ -21,6 +21,7 @@ from speedfog_racing.services.relay import (
     default_team_name,
     is_active_member,
     leaderboard_entries,
+    record_relay_take,
     relay_cap,
     relay_flags,
     relay_rows,
@@ -212,3 +213,30 @@ async def test_deleting_a_relay_race_removes_its_teams(rr_session):
         await db.delete(race)
         await db.commit()
         assert (await db.scalar(select(func.count(RelayTeam.id)))) == 0
+
+
+def test_a_take_is_recorded_on_the_last_visit_of_the_restart_zone():
+    history = [
+        {"node_id": "a", "type": "fog"},
+        {"node_id": "b", "type": "fog"},
+        {"node_id": "a", "type": "backtrack"},
+    ]
+
+    recorded = record_relay_take(history, "b", "r2", 9000)
+
+    assert recorded is not None
+    assert recorded[1]["relay_takes"] == [{"runner_id": "r2", "igt_ms": 9000}]
+    assert (recorded[0], recorded[2]) == (history[0], history[2])
+    assert "relay_takes" not in history[1]
+    again = record_relay_take(recorded, "b", "r3", 12000)
+    assert again is not None
+    assert [t["runner_id"] for t in again[1]["relay_takes"]] == ["r2", "r3"]
+    # A backtrack to the zone is not the visit a take restarts.
+    skipped = record_relay_take(history, "a", "r2", 1)
+    assert skipped is not None
+    assert "relay_takes" in skipped[0] and "relay_takes" not in skipped[2]
+
+
+def test_a_take_without_a_visit_of_the_restart_zone_records_nothing():
+    assert record_relay_take(None, "b", "r2", 0) is None
+    assert record_relay_take([{"node_id": "a"}], "b", "r2", 0) is None

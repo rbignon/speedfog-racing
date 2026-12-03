@@ -61,6 +61,7 @@ from speedfog_racing.services.relay import (
     load_relay_row,
     loot_entry,
     receive_refusal,
+    record_relay_take,
     relay_flags,
     relay_warp_flag,
     team_cap,
@@ -135,20 +136,26 @@ def relay_member_wire(
     )
 
 
-def relay_zone_name(team: RelayTeam, graph_json: Mapping[str, Any] | None) -> str | None:
-    """Display name of the zone a taker would restart: the node of the team's
+def relay_restart_node(team: RelayTeam, graph_json: Mapping[str, Any] | None) -> str | None:
+    """Id of the zone a taker would restart: the node of the team's
     ``entry_flag_id`` in ``event_map``, or the start node before any gate.
     None when the graph does not know it."""
-    if not graph_json:
-        return None
-    nodes = graph_json.get("nodes")
-    if not isinstance(nodes, dict):
+    if not graph_json or not isinstance(graph_json.get("nodes"), dict):
         return None
     if team.entry_flag_id is None:
         node_id = get_start_node(dict(graph_json))
     else:
         node_id = (graph_json.get("event_map") or {}).get(str(team.entry_flag_id))
-    node = nodes.get(node_id) if isinstance(node_id, str) else None
+    return node_id if isinstance(node_id, str) else None
+
+
+def relay_zone_name(team: RelayTeam, graph_json: Mapping[str, Any] | None) -> str | None:
+    """Display name of the zone a taker would restart (``relay_restart_node``).
+    None when the graph does not know it."""
+    node_id = relay_restart_node(team, graph_json)
+    if node_id is None or graph_json is None:
+        return None
+    node = graph_json["nodes"].get(node_id)
     if not isinstance(node, dict):
         return None
     name = node.get("display_name")
@@ -1049,14 +1056,30 @@ async def confirm_taken(
                 )
                 return
             race_id, team_id = team.race_id, team.id
+            changed = False
             if team.holder_id == participant_id and team.baton_free:
                 team.baton_free = False
+                changed = True
+            node = relay_restart_node(team, graph)
+            history = (
+                record_relay_take(team.zone_history, node, str(participant_id), team.igt_ms)
+                if node is not None
+                else None
+            )
+            if history is not None:
+                team.zone_history = history
+                changed = True
+            if changed:
                 await db.commit()
             # Forgotten once written: after a failed write the take is still
             # awaited, and the receiver's next relay_taken ends it.
             _set_pending(room, team_id, None)
         logger.info("Relay take acknowledged: team=%s handoff=%s", team_id, handoff_id)
         await send_relay_updates(session_maker, race_id, team_id, graph_json=graph)
+        if history is not None:
+            from speedfog_racing.websocket.race.manager import manager
+
+            await manager.broadcast_zone_history(race_id, team_id, history)
         await _broadcast_leaderboard(session_maker, race_id, graph)
 
 
