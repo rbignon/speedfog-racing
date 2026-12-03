@@ -8,7 +8,7 @@ import { PLAYER_COLORS } from "./constants";
 import { computeOutcome, type ZoneOutcome } from "$lib/highlights";
 import type { WeaponCombo } from "$lib/zone-history";
 import { aggregateZoneCombos } from "$lib/weapons";
-import { relayRunnerAt } from "$lib/relay";
+import { relayNames, relayZoneRunners } from "$lib/relay";
 
 // =============================================================================
 // Types
@@ -46,7 +46,7 @@ export interface PopupVisitor {
   outcome: VisitOutcome;
   weapons?: WeaponCombo[];
   isMe?: boolean; // the viewer's own participant
-  runner?: string; // relay team row: who played the zone, when known
+  runners?: string[]; // relay team row: who played the zone, in order, when known
 }
 
 export interface NodePopupData {
@@ -275,9 +275,11 @@ export function computeVisitors(
 
     const weaponsForZone = aggregateZoneCombos(p.zone_history, nodeId);
 
-    const runner = p.relay_members
-      ? relayRunnerAt(p.zone_history, nodeId, p.relay_members)
-      : null;
+    const runners = p.relay_members
+      ? relayZoneRunners(p.zone_history, relayNames(p.relay_members)).get(
+          nodeId,
+        )
+      : undefined;
 
     visitors.push({
       displayName: p.twitch_display_name || p.twitch_username,
@@ -288,7 +290,7 @@ export function computeVisitors(
       outcome,
       weapons: weaponsForZone.length > 0 ? weaponsForZone : undefined,
       isMe: myParticipantId != null && p.id === myParticipantId,
-      runner: runner ?? undefined,
+      runners,
     });
   }
   // Cleared first (by time asc), then others

@@ -17,7 +17,9 @@ import {
   relayHolderLine,
   relayMemberLabel,
   relayMemberState,
+  relayHandoffs,
   relayRuleLine,
+  relayZoneRunners,
   relayRunnerRows,
   relayStartBlocker,
   teamChoiceOptions,
@@ -645,5 +647,77 @@ describe("relaySizeFloor", () => {
     expect(relaySizeFloor([])).toBe(2);
     expect(relaySizeFloor([1, 3])).toBe(3);
     expect(relaySizeFloor([6])).toBe(6);
+  });
+});
+
+describe("who played a zone", () => {
+  const names = new Map([
+    ["r1", "Alice"],
+    ["r2", "Bob"],
+  ]);
+
+  it("lists the runners of a node in order, takes included", () => {
+    const history = [
+      { node_id: "a", igt_ms: 0, type: "spawn", runner_id: "r1" },
+      {
+        node_id: "b",
+        igt_ms: 5000,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [
+          { runner_id: "r2", igt_ms: 9000 },
+          { runner_id: "r1", igt_ms: 9500 },
+        ],
+      },
+      { node_id: "c", igt_ms: 12000, type: "fog", runner_id: "r1" },
+    ];
+    const runners = relayZoneRunners(history, names);
+    expect(runners.get("a")).toEqual(["Alice"]);
+    expect(runners.get("b")).toEqual(["Alice", "Bob", "Alice"]);
+    expect(runners.get("c")).toEqual(["Alice"]);
+    expect(relayHandoffs(history, names)).toEqual([
+      { nodeId: "b", igtMs: 9000, from: "Alice", to: "Bob" },
+      { nodeId: "b", igtMs: 9500, from: "Bob", to: "Alice" },
+    ]);
+  });
+
+  it("a self-retake adds no runner and no handoff", () => {
+    const history = [
+      {
+        node_id: "b",
+        igt_ms: 0,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [{ runner_id: "r1", igt_ms: 9000 }],
+      },
+    ];
+    expect(relayZoneRunners(history, names).get("b")).toEqual(["Alice"]);
+    expect(relayHandoffs(history, names)).toEqual([]);
+  });
+
+  it("an old history names nobody and has no handoff", () => {
+    const history = [{ node_id: "a", igt_ms: 0 }];
+    expect(relayZoneRunners(history, names).size).toBe(0);
+    expect(relayHandoffs(history, names)).toEqual([]);
+    expect(relayZoneRunners(null, names).size).toBe(0);
+    expect(relayHandoffs(undefined, names)).toEqual([]);
+  });
+
+  it("skips unknown ids and never reads a backtrack's runner", () => {
+    const history = [
+      { node_id: "a", igt_ms: 0, type: "fog", runner_id: "r1" },
+      {
+        node_id: "b",
+        igt_ms: 1000,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [{ runner_id: "ghost", igt_ms: 2000 }],
+      },
+      { node_id: "a", igt_ms: 3000, type: "backtrack", runner_id: "r2" },
+    ];
+    const runners = relayZoneRunners(history, names);
+    expect(runners.get("b")).toEqual(["Alice"]);
+    expect(runners.get("a")).toEqual(["Alice"]);
+    expect(relayHandoffs(history, names)).toEqual([]);
   });
 });

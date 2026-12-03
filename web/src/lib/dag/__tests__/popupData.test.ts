@@ -7,7 +7,6 @@ import {
   parseExitTexts,
   parseEntranceTexts,
 } from "../popupData";
-import { relayRunnerAt } from "$lib/relay";
 import type { RelayMember } from "$lib/websocket";
 import type { DagEdge, DagNode } from "../types";
 
@@ -941,25 +940,6 @@ describe("relay runner on the popup", () => {
     { node_id: "start", igt_ms: 210000, type: "backtrack", runner_id: "b" },
   ];
 
-  it("names the runner of the last entry that is not a backtrack", () => {
-    expect(relayRunnerAt(history, "stormveil", members)).toBe("Kahleeya");
-    expect(relayRunnerAt(history, "start", members)).toBe("Linlin_Tv");
-    expect(relayRunnerAt(history, "elsewhere", members)).toBeNull();
-  });
-
-  it("is null when the entry has no runner or the runner is not a member", () => {
-    expect(
-      relayRunnerAt([{ node_id: "x", igt_ms: 0 }], "x", members),
-    ).toBeNull();
-    expect(
-      relayRunnerAt(
-        [{ node_id: "x", igt_ms: 0, runner_id: "gone" }],
-        "x",
-        members,
-      ),
-    ).toBeNull();
-  });
-
   const row = (extra: Record<string, unknown>) =>
     ({
       id: "t1",
@@ -976,15 +956,15 @@ describe("relay runner on the popup", () => {
       ...extra,
     }) as never;
 
-  it("a team visitor carries its runner, a solo visitor none", () => {
+  it("a team visitor carries its runners in play order, a solo visitor none", () => {
     const team = computeVisitors("stormveil", [
       row({ relay_members: members }),
     ]);
     expect(team[0]).toMatchObject({
       displayName: "Blue Team",
-      runner: "Kahleeya",
+      runners: ["Linlin_Tv", "Kahleeya"],
     });
     const solo = computeVisitors("stormveil", [row({ relay_members: null })]);
-    expect(solo[0].runner).toBeUndefined();
+    expect(solo[0].runners).toBeUndefined();
   });
 });

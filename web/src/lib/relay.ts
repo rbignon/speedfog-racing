@@ -357,22 +357,69 @@ export function relayRuleLine(
   return `Relay: ${parts.join(", ")}.`;
 }
 
-/** The name of the runner who played a zone: the `runner_id` of the node's
- * last entry that is not a backtrack (a backtrack goes back to a zone already
- * played, so it says nothing about who played it). Null when the entry has no
- * runner or the runner is not among the members. */
-export function relayRunnerAt(
-  history: ZoneHistoryEntry[],
-  nodeId: string,
-  members: RelayMember[],
-): string | null {
-  for (let i = history.length - 1; i >= 0; i--) {
-    const entry = history[i];
-    if (entry.node_id !== nodeId || entry.type === "backtrack") continue;
-    if (!entry.runner_id) return null;
-    return (
-      members.find((m) => m.participant_id === entry.runner_id)?.name ?? null
-    );
+/** Participant id to name, for the members of a relay team. */
+export function relayNames(
+  members: readonly RelayMember[],
+): Map<string, string> {
+  return new Map(members.map((m) => [m.participant_id, m.name]));
+}
+
+/** The runners of a team in play order, one step per non-backtrack entry: the
+ * entry's `runner_id` (a backtrack goes back to a zone already played, so it
+ * says nothing about who played), then the runners who took the baton in it.
+ * Ids absent from `names` are skipped; consecutive duplicates collapse. */
+function relaySteps(
+  history: readonly ZoneHistoryEntry[],
+  names: ReadonlyMap<string, string>,
+  visit: (nodeId: string, name: string, igtMs: number | null) => void,
+): void {
+  for (const entry of history) {
+    if (entry.type === "backtrack") continue;
+    const own = entry.runner_id ? names.get(entry.runner_id) : undefined;
+    if (own !== undefined) visit(entry.node_id, own, null);
+    for (const take of entry.relay_takes ?? []) {
+      const name = names.get(take.runner_id);
+      if (name !== undefined) visit(entry.node_id, name, take.igt_ms);
+    }
   }
-  return null;
+}
+
+/** For each node, the names of the runners who played it, in order. A node
+ * with no known runner is absent. */
+export function relayZoneRunners(
+  history: readonly ZoneHistoryEntry[] | null | undefined,
+  names: ReadonlyMap<string, string>,
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  relaySteps(history ?? [], names, (nodeId, name) => {
+    const list = out.get(nodeId) ?? [];
+    if (list[list.length - 1] !== name) list.push(name);
+    out.set(nodeId, list);
+  });
+  return out;
+}
+
+export interface RelayHandoff {
+  nodeId: string;
+  igtMs: number;
+  /** The runner who played just before; null when unknown. */
+  from: string | null;
+  to: string;
+}
+
+/** Every baton take, in history order, whose taker differs from the runner who
+ * played just before it. */
+export function relayHandoffs(
+  history: readonly ZoneHistoryEntry[] | null | undefined,
+  names: ReadonlyMap<string, string>,
+): RelayHandoff[] {
+  const out: RelayHandoff[] = [];
+  let prev: string | null = null;
+  relaySteps(history ?? [], names, (nodeId, name, igtMs) => {
+    if (igtMs !== null && name !== prev) {
+      out.push({ nodeId, igtMs, from: prev, to: name });
+    }
+    prev = name;
+  });
+  return out;
 }

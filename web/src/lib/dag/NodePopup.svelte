@@ -188,8 +188,8 @@
                 (visitor.outcome === "playing" && data.raceFinished)}
               class:visitor-playing={visitor.outcome === "playing" &&
                 !data.raceFinished}
-              >{visitor.displayName}{#if visitor.runner}<span
-                  class="visitor-runner">, {visitor.runner}</span
+              >{visitor.displayName}{#if visitor.runners?.length}<span
+                  class="visitor-runner">: {visitor.runners.join(", ")}</span
                 >{/if}</span
             >
             <span class="visitor-outcome"

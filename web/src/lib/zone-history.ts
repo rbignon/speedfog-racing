@@ -22,6 +22,8 @@ export interface ZoneHistoryEntry {
   boss_kill_igt_ms?: number;
   /** Relay team history: the participant who held the baton for this entry. */
   runner_id?: string;
+  /** Relay batons taken in this zone after it was entered, in take order. */
+  relay_takes?: { runner_id: string; igt_ms: number }[];
 }
 
 /**
