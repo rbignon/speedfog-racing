@@ -338,6 +338,9 @@ then goes back to them.
   only trace of where the swaps happened. Spectators get a `zone_history` snapshot
   for the team's id, before the leaderboard broadcast. No entry of the zone (a
   history that does not hold it) records nothing.
+  When the record is the only write (an on-time take), a failed commit is logged and
+  rolled back, and the handoff ends anyway: nothing essential was lost, and an awaited
+  take would hold the receiver's progress back until the timer freed the baton.
 - **Timer**: a take still pending after 30 s sets `baton_free`, sends
   `relay_update` and broadcasts the leaderboard (the team's row stops naming a
   holder): any teammate under their cap, the giver and the receiver included,

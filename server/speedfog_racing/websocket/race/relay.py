@@ -1056,10 +1056,9 @@ async def confirm_taken(
                 )
                 return
             race_id, team_id = team.race_id, team.id
-            changed = False
-            if team.holder_id == participant_id and team.baton_free:
+            essential = team.holder_id == participant_id and team.baton_free
+            if essential:
                 team.baton_free = False
-                changed = True
             node = relay_restart_node(team, graph)
             history = (
                 record_relay_take(team.zone_history, node, str(participant_id), team.igt_ms)
@@ -1068,9 +1067,19 @@ async def confirm_taken(
             )
             if history is not None:
                 team.zone_history = history
-                changed = True
-            if changed:
+            if essential:
                 await db.commit()
+            elif history is not None:
+                # The record is a map annotation: its failure must not keep the
+                # handoff open (the take would stall the receiver's progress).
+                try:
+                    await db.commit()
+                except Exception:
+                    logger.exception(
+                        "Relay take record failed: team=%s handoff=%s", team_id, handoff_id
+                    )
+                    await db.rollback()
+                    history = None
             # Forgotten once written: after a failed write the take is still
             # awaited, and the receiver's next relay_taken ends it.
             _set_pending(room, team_id, None)

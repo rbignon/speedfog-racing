@@ -1117,6 +1117,27 @@ def test_a_late_relay_taken_whose_write_failed_is_heard_again(monkeypatch, relay
     )
 
 
+def test_an_on_time_take_whose_record_failed_still_ends_the_handoff(monkeypatch, relay_race, mods):
+    """The record is a map annotation: its failed write is logged and the
+    handoff ends anyway, so the receiver's progress is heard and no timer frees
+    the baton under them."""
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(giver, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    take = _hand_off(giver, target, igt_ms=5_000)
+    armed = _fail_the_next_team_commit(monkeypatch)
+
+    _taken(target, take)
+
+    assert not armed
+    team = load_team(relay_race)
+    assert not any("relay_takes" in e for e in team.zone_history)
+    assert [m for m in target.skipped if m["type"] == "relay_update"][-1]["relay"]["role"] == (
+        "holder"
+    )
+    assert not _live_take_timers()
+
+
 def test_a_flip_that_fails_tells_the_giver_it_still_holds_the_baton(monkeypatch, relay_race, mods):
     """The giver's mod has locked its gates to send its state: when the flip
     cannot be written, the update it waits for still comes, and the handoff
