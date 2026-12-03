@@ -2046,7 +2046,9 @@ impl RaceMachine {
     /// baton not free, or comes with an `auth_ok` (`from_auth`); it holds
     /// through the update of the server's take timer (the runner named,
     /// waiting, the baton free) and through an unknown role. A role turning
-    /// `Waiting` drops the zone just left; an unknown role changes nothing.
+    /// `Waiting` drops the zone just left, and any update that finds a live
+    /// waiting runner holding a zone clears it too (one waiting from the
+    /// start never turns); an unknown role changes nothing.
     /// A token its flags cannot hold (`relay_token::fits`) is kept as no
     /// token: none is expected, its flags are never read nor written.
     /// Returns whether the role turned `Waiting`.
@@ -2269,12 +2271,13 @@ impl RaceMachine {
         self.relay_view_key = Some(key);
     }
 
-    /// Whether the role turned `Waiting` since `before`: then the zone just
-    /// left is dropped, as is any zone a live waiting runner holds (a waiting runner is not in the world its team is
-    /// playing: its exits must not stay on the panel), and so is a layer
-    /// frozen for a reveal that will not come (`pre_reveal_layer`). Turned
-    /// while the last take's `relay_taken` is unconfirmed, that take is
-    /// undone (`relay_taken_undone`).
+    /// Whether the role turned `Waiting` since `before`. On a turn the zone
+    /// just left is dropped, and so is a layer frozen for a reveal that will
+    /// not come (`pre_reveal_layer`); turned while the last take's
+    /// `relay_taken` is unconfirmed, that take is undone
+    /// (`relay_taken_undone`). Turned or not, any zone a live waiting runner
+    /// holds is dropped too (a waiting runner is not in the world its team is
+    /// playing: its exits must not stay on the panel).
     fn relay_turned_waiting(&mut self, before: Option<RelayRole>) -> bool {
         let turned =
             self.relay_role() == Some(RelayRole::Waiting) && before != Some(RelayRole::Waiting);
