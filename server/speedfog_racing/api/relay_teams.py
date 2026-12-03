@@ -205,8 +205,13 @@ async def place_in_team(
         team = locked.get(choice.relay_team_id)
         if team is None:
             raise _team_not_found()
-        assert race.relay_team_size is not None
-        if await _member_count(db, team.id) >= race.relay_team_size:
+        # The size is re-read too: the organizer may have lowered it since the
+        # race was loaded.
+        team_size = (
+            await db.execute(select(Race.relay_team_size).where(Race.id == race.id))
+        ).scalar_one()
+        assert team_size is not None
+        if await _member_count(db, team.id) >= team_size:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Team is full")
     await vacate_team(db, race, participant)
     if team is None:

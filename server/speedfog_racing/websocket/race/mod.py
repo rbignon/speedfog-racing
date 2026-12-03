@@ -1532,7 +1532,7 @@ async def handle_mod_websocket(
     session_maker: async_sessionmaker[AsyncSession],
 ) -> None:
     """Handle a mod WebSocket connection. A relay race gets the relay handler,
-    whose entity is the runner's team (``relay_team_size`` is fixed at creation)."""
+    whose entity is the runner's team (a race's relay format is fixed at creation)."""
     # Local import: the relay handler builds on this module.
     from speedfog_racing.websocket.race.relay_mod import RelayModHandler
 

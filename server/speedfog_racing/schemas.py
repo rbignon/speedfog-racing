@@ -158,7 +158,7 @@ class UpdateRaceRequest(BaseModel):
 
     name: SETUP only; trimmed, blank or null refused.
     scheduled_at / open_registration / max_participants / private_dag / deathless /
-    race_items / relay_runners_create_teams: SETUP only.
+    race_items / relay_runners_create_teams / relay_team_size: SETUP only.
     is_public: editable at any status.
     late_join_window_minutes: SETUP only.
     race_duration_minutes: SETUP, or RUNNING to extend (never shorten).
@@ -177,6 +177,8 @@ class UpdateRaceRequest(BaseModel):
     race_items: bool | None = None
     # Relay race only: whether runners may start a team of their own when they join.
     relay_runners_create_teams: bool | None = None
+    # Relay race only: the team size, never below the largest team.
+    relay_team_size: int | None = Field(default=None, ge=2, le=6)
     custom_rules: str | None = Field(default=None, max_length=1000)
 
 

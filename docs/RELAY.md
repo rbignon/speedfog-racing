@@ -102,7 +102,8 @@ count; regenerate a pool to get relay seeds.
 ## Teams
 
 A relay race has `Race.relay_team_size` (2 to 6, `RELAY_TEAM_SIZE_MIN` and
-`RELAY_TEAM_SIZE_MAX`; null on every other race, `Race.is_relay`) and
+`RELAY_TEAM_SIZE_MAX`; null on every other race, `Race.is_relay`; the organizer
+changes it in SETUP with `PATCH /api/races/{id}`, see below) and
 `Race.relay_runners_create_teams` (default true). Its teams are `RelayTeam` rows
 (`Race.relay_teams`, selectin-loaded with the race, in `created_at` order; the mod
 handlers' 1 Hz loads leave it out with `raiseload`, so a solo heartbeat pays no query
@@ -154,6 +155,10 @@ for an unknown user carries none, the invitee picks on the invite page.
   the race's own organizer creates a placeholder: anyone else who creates a team
   joins it, an admin included (the page gives an admin the runner's button, and no
   way to delete a placeholder).
+- The organizer changes `relay_team_size` in SETUP (`PATCH /api/races/{id}`). The
+  teams are locked first, then the largest team is counted: a size below it is
+  refused with 409 `A team already has N runners`. `place_in_team` re-reads the size
+  under the team lock, so a placement racing the change sees the new size.
 - When `relay_runners_create_teams` is off, runners only join the organizer's
   teams; the organizer may still create teams and move runners.
 - With open registration, `max_participants` counts runners, not teams: a runner
@@ -179,21 +184,23 @@ for an unknown user carries none, the invitee picks on the invite page.
   and a runner who registers through a team route gets the same line in the
   participants chat, `{name} has joined the race`.
 
-| Case                                                          | Answer                                          |
-| ------------------------------------------------------------- | ----------------------------------------------- |
-| Not a relay race                                              | 400 `Not a relay race`                          |
-| Race not in SETUP                                             | 400 `Teams can only be changed in SETUP status` |
-| Relay join without a choice                                   | 400 `Pick a team to join a relay race`          |
-| Unknown team, or a team of another race                       | 404                                             |
-| Team full                                                     | 409 `Team is full`                              |
-| Already in that team                                          | 409                                             |
-| Runner creating a team while `relay_runners_create_teams` off | 403                                             |
-| Rename or first-runner change by a non-member, non-organizer  | 403                                             |
-| `first_runner_id` not a member                                | 400                                             |
-| Delete of a team with members                                 | 409 `Team has members`                          |
-| Organizer-only route by someone else                          | 403                                             |
-| Blank name, or longer than 40 characters                      | 422                                             |
-| One user registering twice at once (the second insert loses)  | 409 `Already a participant in this race`        |
+| Case                                                          | Answer                                                   |
+| ------------------------------------------------------------- | -------------------------------------------------------- |
+| Not a relay race                                              | 400 `Not a relay race`                                   |
+| Race not in SETUP                                             | 400 `Teams can only be changed in SETUP status`          |
+| Relay join without a choice                                   | 400 `Pick a team to join a relay race`                   |
+| Unknown team, or a team of another race                       | 404                                                      |
+| Team full                                                     | 409 `Team is full`                                       |
+| Already in that team                                          | 409                                                      |
+| Team size below the largest team (PATCH)                      | 409 `A team already has N runners`                       |
+| Team size edited outside SETUP (PATCH)                        | 400 `relay_team_size can only be edited in SETUP status` |
+| Runner creating a team while `relay_runners_create_teams` off | 403                                                      |
+| Rename or first-runner change by a non-member, non-organizer  | 403                                                      |
+| `first_runner_id` not a member                                | 400                                                      |
+| Delete of a team with members                                 | 409 `Team has members`                                   |
+| Organizer-only route by someone else                          | 403                                                      |
+| Blank name, or longer than 40 characters                      | 422                                                      |
+| One user registering twice at once (the second insert loses)  | 409 `Already a participant in this race`                 |
 
 ## Start
 
@@ -890,7 +897,7 @@ Pages that read participants (the finished-race page, race cards, profiles, the 
 
 Race creation (`/race/new`): Relay is a fourth tile of the Format field, next to Classic, Elden Drift and Speedrun (formats exclude each other, so relay needs no handling of race items or speedrun). The tile carries a "Beta" tag over its corner (the `badge` of its entry in the page's `FORMATS`, as Elden Drift's "New"), and nothing in the URL selects relay. Its panel holds "Teams of [n]" (2 to 6, default 3) and the cap sentence of `relayCapSentence` in `web/src/lib/relay.ts`, which applies the server's formula (`ceil(total_layers / team_size) + 1`) to the selected pool's `layers_count` ("30 zones, teams of 3: 11 zones max per runner."). A pool's seeds may differ in layer count (the category key `<pool>@<layers>` exists for that), so the sentence is the pool's nominal count, and the race's own `relay_cap` is the figure that binds. The sentence is omitted when the pool has no `layers_count`. The game mode tabs count `PoolInfo.relay_available` (AVAILABLE plus SEEN seeds carrying the relay block). While relay races are off on the server every count is 0: the Relay tile stays, but no game mode can be picked, the page reads "No relay seed in any game mode yet." and Create stays disabled (the pools carry no reason, so the text cannot tell that case apart). With relay on, the late joiners and deathless options leave the advanced options (the request sends `late_join_window_minutes: null` and `deathless: false`), a line under the trigger says so, the registration hint says players pick a team, and the open registration maximum is labelled "max runners". `createRace` takes the team size as its last parameter (`relay_team_size`).
 
-Setup page (`/race/[id]`): the participant list of the left sidebar becomes `RelayTeamList`, grouped by team in the server's order. A team has a header (color, name, members / size, "Edit" for its members and the organizer, "Delete" for the organizer on an empty team), a "Starts: <runner>" line (the team's first runner; "Change" opens a select of the members) and the usual `ParticipantCard` per member. A team with a free slot ends with a dashed button, "+ Join this team" for a visitor and "Move to this team" for a runner of another team (`teamSlotAction`); "+ Create a team" closes the list (always for the organizer, who adds an empty placeholder team; for a runner or visitor who can register only while "Runners can create teams" is on). That checkbox is the organizer's, and when it is off the header maximum counts the teams' seats (`relayCapacity`), never above the open-registration maximum the server enforces, and the race is full when they are. The menu button of a card (three dots, organizer) opens a menu: "Move to <team>" for each team with a free slot, and "Remove from race". The map slot's join button reads "Pick a team to join" and scrolls to the list. The start button follows `relayStartBlocker` (the server's `relay_start_error` texts), for every role.
+Setup page (`/race/[id]`): the participant list of the left sidebar becomes `RelayTeamList`, grouped by team in the server's order. A team has a header (color, name, members / size, "Edit" for its members and the organizer, "Delete" for the organizer on an empty team), a "Starts: <runner>" line (the team's first runner; "Change" opens a select of the members) and the usual `ParticipantCard` per member. A team with a free slot ends with a dashed button, "+ Join this team" for a visitor and "Move to this team" for a runner of another team (`teamSlotAction`); "+ Create a team" closes the list (always for the organizer, who adds an empty placeholder team; for a runner or visitor who can register only while "Runners can create teams" is on). Above it the organizer has "Teams of [2 to 6]" (a select; sizes below the largest team are disabled, a refusal puts the select back); the race page reads the size from the live race, so the list, the capacity, the slot actions and the rules line follow a change. That checkbox is the organizer's, and when it is off the header maximum counts the teams' seats (`relayCapacity`), never above the open-registration maximum the server enforces, and the race is full when they are. The menu button of a card (three dots, organizer) opens a menu: "Move to <team>" for each team with a free slot, and "Remove from race". The map slot's join button reads "Pick a team to join" and scrolls to the list. The start button follows `relayStartBlocker` (the server's `relay_start_error` texts), for every role.
 
 The team list follows other users' changes by re-fetching the REST race when `raceStore.participants` is replaced while a relay race is in setup (every team change makes the server broadcast the leaderboard rows). One change is several broadcasts and every viewer's page hears them, so the requests are folded (`coalesced` in `web/src/lib/relay.ts`, which the solo page's re-fetch goes through too): one fetch 250 ms after the first broadcast of a burst, never two in flight, and one more after a fetch during which others were asked for, so the last answer is always the newest. An answer for another race than the page's (a navigation meanwhile) is dropped. A member's live status and live badge (`isLive`, `streamUrl` on their card) come from the `relay_members` of the team rows. The runner's own changes replace the race with the answer of the REST call (`onChanged`), then ask for one more fetch: the server broadcasts before it answers, so that answer can be older than what a broadcast already brought. `onChanged` also says whether the viewer had no seat at the click (read before the request, since the page may know them as a participant by the time the answer comes): the page then reconnects its socket as a participant, as after a plain join. `joinRace`, `acceptInvite` and `addParticipant` take an optional team choice (`{relay_team_id}` or `{create_team: true}`): the invite page and the organizer's add-participant search show a select of the teams with a free slot plus "New team" (`teamChoiceOptions`; an invite page offers it only while runners may create teams). The five team routes are `createRelayTeam`, `updateRelayTeam`, `deleteRelayTeam`, `joinRelayTeam` and `moveRelayParticipant` in `web/src/lib/api.ts`.
 

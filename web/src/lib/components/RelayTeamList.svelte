@@ -12,7 +12,13 @@
     type RelayTeam,
   } from "$lib/api";
   import { PLAYER_COLORS } from "$lib/dag/constants";
-  import { teamSlotAction, teamView } from "$lib/relay";
+  import {
+    RELAY_TEAM_SIZE_MAX,
+    RELAY_TEAM_SIZE_MIN,
+    relaySizeFloor,
+    teamSlotAction,
+    teamView,
+  } from "$lib/relay";
   import ParticipantCard from "./ParticipantCard.svelte";
 
   type MergedParticipant = Participant & {
@@ -165,6 +171,24 @@
     if (!ok && toggleEl) toggleEl.checked = runnersCreateTeams;
   }
 
+  let sizeEl = $state<HTMLSelectElement | undefined>();
+  let sizeFloor = $derived(
+    relaySizeFloor(teams.map((t) => t.member_ids.length)),
+  );
+  let sizeChoices = Array.from(
+    { length: RELAY_TEAM_SIZE_MAX - RELAY_TEAM_SIZE_MIN + 1 },
+    (_, i) => RELAY_TEAM_SIZE_MIN + i,
+  );
+
+  async function setTeamSize(size: number) {
+    const ok = await run(async () => {
+      await updateRace(raceId, { relay_team_size: size });
+      return fetchRace(raceId);
+    });
+    // After a refusal drive the select back to the server's size.
+    if (!ok && sizeEl) sizeEl.value = String(teamSize);
+  }
+
   function nameOf(id: string | null): string {
     return participants.find((p) => p.id === id)?.user.twitch_username ?? "";
   }
@@ -311,6 +335,21 @@
   {/if}
 
   {#if viewer.isOrganizer}
+    <label class="create-toggle">
+      <span>Teams of</span>
+      <select
+        bind:this={sizeEl}
+        value={String(teamSize)}
+        onchange={(e) => setTeamSize(Number(e.currentTarget.value))}
+        disabled={busy}
+      >
+        {#each sizeChoices as size (size)}
+          <option value={String(size)} disabled={size < sizeFloor}
+            >{size}</option
+          >
+        {/each}
+      </select>
+    </label>
     <label class="create-toggle">
       <input
         type="checkbox"
@@ -493,6 +532,16 @@
     margin: 12px 0 4px;
     font-size: 0.85rem;
     cursor: pointer;
+  }
+
+  .create-toggle select {
+    padding: 0.15rem 0.4rem;
+    border: 1px solid var(--color-border);
+    border-radius: var(--radius-sm);
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-family: var(--font-family);
+    font-size: var(--font-size-sm);
   }
 
   .create-toggle input {

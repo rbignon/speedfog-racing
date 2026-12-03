@@ -20,6 +20,12 @@ export function isValidRelayTeamSize(size: number | null | undefined): boolean {
   );
 }
 
+/** The smallest team size the organizer may pick: no team may end up above
+ * it, and never under the minimum. */
+export function relaySizeFloor(memberCounts: Iterable<number>): number {
+  return Math.max(RELAY_TEAM_SIZE_MIN, ...memberCounts);
+}
+
 /** Zones one runner may play: `ceil(total_layers / members) + 1`, as the
  * server computes it (a team with no active member counts as one). */
 export function relayCap(totalLayers: number, activeMembers: number): number {

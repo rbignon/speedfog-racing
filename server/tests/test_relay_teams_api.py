@@ -708,3 +708,117 @@ async def test_a_new_team_is_named_under_the_race_row_lock(
     names = [i for i, text in enumerate(seen) if "relay_teams.name" in text]
     assert locks and names and locks[0] < names[0]
     assert seen[locks[0]].endswith("FOR NO KEY UPDATE")
+
+
+async def _team_size(client, race: Race, user: User) -> int | None:
+    detail = await client.get(f"/api/races/{race.id}", headers=_auth(user))
+    return detail.json()["relay_team_size"]
+
+
+async def test_the_organizer_changes_the_team_size_in_setup(
+    rt_client, rt_session, organizer, alice, bob, carol
+):
+    race = await _race(rt_session, organizer, [[alice, bob], [carol]], team_size=3)
+    async with rt_client as client:
+        changed = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+        assert changed.status_code == 200
+        assert await _team_size(client, race, organizer) == 2
+        for size in (1, 7):
+            refused = await client.patch(
+                f"/api/races/{race.id}", json={"relay_team_size": size}, headers=_auth(organizer)
+            )
+            assert refused.status_code == 422
+
+
+async def test_a_team_size_below_the_largest_team_is_refused(
+    rt_client, rt_session, organizer, alice, bob, carol
+):
+    race = await _race(rt_session, organizer, [[alice, bob, carol]], team_size=3)
+    async with rt_client as client:
+        refused = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+        assert refused.status_code == 409
+        assert refused.json()["detail"] == "A team already has 3 runners"
+        assert await _team_size(client, race, organizer) == 3
+
+
+async def test_team_size_is_setup_only_and_relay_only(rt_client, rt_session, organizer, bob):
+    race = await _race(rt_session, organizer, [[bob]], status=RaceStatus.RUNNING)
+    async with rt_session() as db:
+        solo_seed = Seed(
+            seed_number="solo_size",
+            pool_name="standard",
+            graph_json={"total_layers": 5, "nodes": []},
+            total_layers=5,
+            folder_path="/test/solo_size",
+        )
+        db.add(solo_seed)
+        await db.flush()
+        solo = Race(name="Solo", organizer_id=organizer.id, seed_id=solo_seed.id)
+        db.add(solo)
+        await db.commit()
+    async with rt_client as client:
+        running = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+        on_solo = await client.patch(
+            f"/api/races/{solo.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+    assert running.status_code == 400
+    assert running.json()["detail"] == "relay_team_size can only be edited in SETUP status"
+    assert on_solo.status_code == 400
+    assert on_solo.json()["detail"] == "Not a relay race"
+
+
+async def test_the_team_size_patch_locks_the_teams_before_counting(
+    rt_client, rt_session, organizer, alice, bob, monkeypatch
+):
+    race = await _race(rt_session, organizer, [[alice], [bob]], team_size=3)
+    seen: list[str] = []
+    real_execute = AsyncSession.execute
+
+    async def spy(self, statement, *args, **kwargs):
+        text = str(statement)
+        if getattr(statement, "_for_update_arg", None) is not None:
+            seen.append("lock")
+        elif "count(" in text.lower():
+            seen.append("count")
+        return await real_execute(self, statement, *args, **kwargs)
+
+    monkeypatch.setattr(AsyncSession, "execute", spy)
+    async with rt_client as client:
+        changed = await client.patch(
+            f"/api/races/{race.id}", json={"relay_team_size": 2}, headers=_auth(organizer)
+        )
+    assert changed.status_code == 200
+    assert seen.index("lock") < seen.index("count")
+
+
+async def test_placement_reads_the_team_size_under_the_team_lock(
+    rt_session, organizer, bob, carol, dave
+):
+    """A size lowered by another session after this one loaded the race still
+    applies to the placement."""
+    from speedfog_racing.api.relay_teams import place_in_team
+    from speedfog_racing.schemas import RelayTeamChoice
+
+    race = await _race(rt_session, organizer, [[bob, carol]], team_size=3)
+    team = (await _teams(rt_session, race))[0]
+    async with rt_session() as a:
+        loaded = (await a.execute(select(Race).where(Race.id == race.id))).scalar_one()
+        async with rt_session() as b:
+            other = (await b.execute(select(Race).where(Race.id == race.id))).scalar_one()
+            other.relay_team_size = 2
+            await b.commit()
+        late = Participant(race_id=race.id, user_id=dave.id, color_index=0)
+        a.add(late)
+        await a.flush()
+        with pytest.raises(HTTPException) as refused:
+            await place_in_team(
+                a, loaded, late, RelayTeamChoice(relay_team_id=team.id), by_organizer=False
+            )
+        assert refused.value.status_code == 409
+        assert refused.value.detail == "Team is full"

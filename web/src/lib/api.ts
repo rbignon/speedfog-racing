@@ -1102,6 +1102,8 @@ export async function updateRace(
     custom_rules?: string | null;
     /** Relay race in setup: whether runners may start teams of their own. */
     relay_runners_create_teams?: boolean;
+    /** Relay race in setup: the team size, 2 to 6, not below the largest team. */
+    relay_team_size?: number;
   },
 ): Promise<Race> {
   const response = await fetch(`${API_BASE}/races/${raceId}`, {

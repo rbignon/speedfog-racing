@@ -25,6 +25,7 @@
     ownLiveRow,
     ownRunStatus,
     relayCapacity,
+    relayCap,
     relayRuleLine,
     relayRunnerRows,
   } from "$lib/relay";
@@ -718,12 +719,19 @@
   );
   const RACE_ITEMS_RULE =
     "Race items: each boss kill gives an item if you hold none; use it from your quick item slot.";
+  // The organizer may change the team size in setup: it rides race_info_update,
+  // and the cap follows it as the server computes it.
+  let liveTeamSize = $derived(
+    raceStore.race?.relay_team_size ?? initialRace.relay_team_size ?? 0,
+  );
   let relayRule = $derived(
     isRelay
       ? relayRuleLine(
           totalLayers,
-          initialRace.relay_team_size,
-          initialRace.relay_cap,
+          liveTeamSize || null,
+          totalLayers && liveTeamSize
+            ? relayCap(totalLayers, liveTeamSize)
+            : initialRace.relay_cap,
         )
       : null,
   );
@@ -749,7 +757,7 @@
     isRelay
       ? relayCapacity(
           initialRace.relay_teams,
-          initialRace.relay_team_size ?? 0,
+          liveTeamSize,
           liveRunnersCreateTeams,
           liveOpenRegistration ? (liveMaxParticipants ?? null) : null,
         )
@@ -1280,7 +1288,7 @@
                 raceId={initialRace.id}
                 teams={initialRace.relay_teams}
                 participants={mergedParticipants}
-                teamSize={initialRace.relay_team_size ?? 0}
+                teamSize={liveTeamSize}
                 runnersCreateTeams={liveRunnersCreateTeams}
                 organizerUserId={initialRace.organizer.id}
                 viewer={{
@@ -1355,7 +1363,7 @@
               relay={isRelay
                 ? {
                     teams: initialRace.relay_teams,
-                    teamSize: initialRace.relay_team_size ?? 0,
+                    teamSize: liveTeamSize,
                   }
                 : null}
               onAdded={handleParticipantAdded}

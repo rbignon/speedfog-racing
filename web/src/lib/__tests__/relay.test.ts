@@ -12,6 +12,7 @@ import {
   relayCap,
   relayCapSentence,
   relayCapacity,
+  relaySizeFloor,
   relayChoiceFor,
   relayHolderLine,
   relayMemberLabel,
@@ -636,5 +637,13 @@ describe("byLiveRow", () => {
 
   it("keeps the key of a runner the race does not list", () => {
     expect(byLiveRow({ z: "live" }, [])).toEqual({ z: "live" });
+  });
+});
+
+describe("relaySizeFloor", () => {
+  it("is the largest team, never under the minimum", () => {
+    expect(relaySizeFloor([])).toBe(2);
+    expect(relaySizeFloor([1, 3])).toBe(3);
+    expect(relaySizeFloor([6])).toBe(6);
   });
 });

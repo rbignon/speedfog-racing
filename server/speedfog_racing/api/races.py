@@ -739,7 +739,37 @@ async def update_race(
         race.deathless,
         race.race_items,
         race.relay_runners_create_teams,
+        race.relay_team_size,
     )
+
+    # relay_team_size: SETUP only, relay races only. The teams are locked before
+    # any race field is written (the lock query flushes the session), then the
+    # largest one is counted: a size below it would strand runners.
+    if "relay_team_size" in request.model_fields_set:
+        if race.status != RaceStatus.SETUP:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="relay_team_size can only be edited in SETUP status",
+            )
+        if not race.is_relay:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Not a relay race")
+        if request.relay_team_size is not None:
+            await lock_race_teams(db, race.id)
+            largest = (
+                await db.execute(
+                    select(func.count(Participant.id))
+                    .where(Participant.race_id == race.id, Participant.relay_team_id.is_not(None))
+                    .group_by(Participant.relay_team_id)
+                    .order_by(func.count(Participant.id).desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none() or 0
+            if request.relay_team_size < largest:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"A team already has {largest} runners",
+                )
+            race.relay_team_size = request.relay_team_size
 
     # name: SETUP only (a typo fix before the start; frozen once played)
     if "name" in request.model_fields_set:
@@ -960,6 +990,7 @@ async def update_race(
         race.deathless,
         race.race_items,
         race.relay_runners_create_teams,
+        race.relay_team_size,
     )
     if post_snapshot != pre_snapshot:
         await broadcast_race_info_update(race)
