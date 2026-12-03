@@ -14,6 +14,10 @@
     onRemove?: () => void;
     /** Tooltip of the cross (a relay race's cross opens a move menu). */
     removeTitle?: string;
+    /** Glyph of the button: a cross, or a three-dot menu button. */
+    removeIcon?: "cross" | "menu";
+    /** Whether the menu the button opens is showing (menu icon only). */
+    menuOpen?: boolean;
   }
 
   let {
@@ -26,6 +30,8 @@
     canRemove = false,
     onRemove,
     removeTitle = "Remove participant",
+    removeIcon = "cross",
+    menuOpen = false,
   }: Props = $props();
 
   let effectiveStatus = $derived(liveStatus ?? participant.status);
@@ -108,9 +114,25 @@
     <span class="organizer-badge">Org</span>
   {/if}
   {#if canRemove}
-    <button class="remove-btn" onclick={onRemove} title={removeTitle}
-      >&times;</button
-    >
+    {#if removeIcon === "menu"}
+      <button
+        class="remove-btn menu-btn"
+        onclick={onRemove}
+        title={removeTitle}
+        aria-haspopup="menu"
+        aria-expanded={menuOpen}
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+          <circle cx="8" cy="3" r="1.5" />
+          <circle cx="8" cy="8" r="1.5" />
+          <circle cx="8" cy="13" r="1.5" />
+        </svg>
+      </button>
+    {:else}
+      <button class="remove-btn" onclick={onRemove} title={removeTitle}
+        >&times;</button
+      >
+    {/if}
   {/if}
 </div>
 
@@ -221,6 +243,15 @@
 
   .remove-btn:hover {
     color: var(--color-danger);
+  }
+
+  .remove-btn.menu-btn {
+    display: flex;
+    align-items: center;
+  }
+
+  .remove-btn.menu-btn:hover {
+    color: var(--color-text);
   }
 
   .participant-badge {

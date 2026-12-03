@@ -272,6 +272,8 @@
           streamUrl={mp.streamUrl}
           canRemove={viewer.isOrganizer && mp.user.id !== organizerUserId}
           removeTitle="Move or remove"
+          removeIcon="menu"
+          menuOpen={menuFor === mp.id}
           onRemove={() => (menuFor = menuFor === mp.id ? null : mp.id)}
         />
         {#if menuFor === mp.id}
