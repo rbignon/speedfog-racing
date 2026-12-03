@@ -3,6 +3,7 @@
   import { formatGapCompact } from "$lib/gap";
   import { formatTime } from "$lib/highlights";
   import type { DetailColumn, DetailRow } from "$lib/layer-gaps";
+  import { relayRunnerNames } from "$lib/relay";
 
   interface RunnerLook {
     name: string;
@@ -24,6 +25,9 @@
     /** The map's nodes, for their display names. */
     nodes: Map<string, { displayName: string; randomizedBosses?: string[] }>;
     onnodeclick?: (nodeId: string) => void;
+    /** On a relay race, participant id to member name: names who held each
+     * team's baton on the depth. Empty elsewhere. */
+    holderNames?: ReadonlyMap<string, string>;
   }
 
   let {
@@ -36,6 +40,7 @@
     runners,
     nodes,
     onnodeclick,
+    holderNames = new Map(),
   }: Props = $props();
 
   /** A fourth node (only on old seeds) wraps to a second row. */
@@ -141,6 +146,7 @@
           </div>
           {#each column.rows as row (row.id)}
             {@const look = runners.get(row.id)}
+            {@const holders = relayRunnerNames(row.holders, holderNames)}
             <div class="row">
               <span
                 class="dot"
@@ -166,6 +172,22 @@
                 {#if row.deaths > 0}<SkullIcon size={10} />{row.deaths}{/if}
               </span>
             </div>
+            {#if holders.length > 0}
+              <!-- A swap gets the chart's interchange ring. -->
+              <div class="note">
+                {#if holders.length > 1}<svg
+                    class="swap-ring"
+                    viewBox="0 0 10 10"
+                    aria-hidden="true"
+                    ><circle
+                      cx="5"
+                      cy="5"
+                      r="3.4"
+                      stroke={look?.color ?? "currentColor"}
+                    /></svg
+                  >{/if}{holders.join(" \u2192 ")}
+              </div>
+            {/if}
             {#if row.backedOutOf}
               <div class="note">
                 backed out of {nodeName(
@@ -426,5 +448,17 @@
     padding-left: calc(9px + 0.35rem);
     font-size: 0.7rem;
     color: var(--color-text-secondary);
+  }
+
+  .swap-ring {
+    width: 10px;
+    height: 10px;
+    margin-right: 0.3rem;
+    vertical-align: -1px;
+  }
+
+  .swap-ring circle {
+    fill: var(--color-text);
+    stroke-width: 2;
   }
 </style>

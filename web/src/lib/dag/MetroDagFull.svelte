@@ -56,11 +56,7 @@
     parseNodeLayers,
   } from "./popupData";
   import type { NodePopupData } from "./popupData";
-  import {
-    relayHandoffs as relayHandoffsOf,
-    relayNames,
-    relaySharedZones,
-  } from "$lib/relay";
+  import { relayNames, relaySharedZones } from "$lib/relay";
 
   interface Props {
     graphJson: Record<string, unknown>;
@@ -105,9 +101,11 @@
      * mode. */
     layerGaps?: boolean;
     /** On a relay race, mark each zone where two or more runners of a team
-     * played, in the team's color, with the number of runners, and show the
-     * baton swaps on the gap chart's team lines (`layerGaps`). The names both
-     * need are only computed while this is on. Off by default. */
+     * played, in the team's color, with the number of runners, and, in the
+     * comparison (`layerGaps`), show the baton swaps on the gap chart's team
+     * lines and who held the baton under each team row of the layer detail.
+     * The names all three need are only computed while this is on. Off by
+     * default. */
     relayHandoffs?: boolean;
     onzonecodex?: (
       nodeId: string,
@@ -371,11 +369,7 @@
         name: runnerLooks.get(id)!.name,
         series: gapSeries(timeline, gaps),
         swaps: row?.relay_members
-          ? swapMarks(
-              relayHandoffsOf(row.zone_history, relayNameMap),
-              nodeLayers,
-              gaps,
-            )
+          ? swapMarks(timeline, gaps, relayNameMap)
           : undefined,
       };
     });
@@ -1140,6 +1134,7 @@
             onkillmode={(on) => (bossKillMode = on)}
             runners={runnerLooks}
             nodes={nodeMap}
+            holderNames={relayNameMap}
             onnodeclick={anonymous ? undefined : openPopupForNode}
           />
         {/if}

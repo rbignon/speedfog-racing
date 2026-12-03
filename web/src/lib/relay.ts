@@ -371,17 +371,31 @@ export function relayNames(
 function relaySteps(
   history: readonly ZoneHistoryEntry[],
   names: ReadonlyMap<string, string>,
-  visit: (nodeId: string, name: string, igtMs: number | null) => void,
+  visit: (nodeId: string, name: string) => void,
 ): void {
   for (const entry of history) {
     if (entry.type === "backtrack") continue;
     const own = entry.runner_id ? names.get(entry.runner_id) : undefined;
-    if (own !== undefined) visit(entry.node_id, own, null);
+    if (own !== undefined) visit(entry.node_id, own);
     for (const take of entry.relay_takes ?? []) {
       const name = names.get(take.runner_id);
-      if (name !== undefined) visit(entry.node_id, name, take.igt_ms);
+      if (name !== undefined) visit(entry.node_id, name);
     }
   }
+}
+
+/** The names of a run of holders (participant ids in play order): ids absent
+ * from `names` are skipped and the repeats that leaves collapse. */
+export function relayRunnerNames(
+  ids: readonly string[],
+  names: ReadonlyMap<string, string>,
+): string[] {
+  const out: string[] = [];
+  for (const id of ids) {
+    const name = names.get(id);
+    if (name !== undefined && out[out.length - 1] !== name) out.push(name);
+  }
+  return out;
 }
 
 /** For each node, the names of the runners who played it, in order. A node
@@ -411,30 +425,5 @@ export function relaySharedZones(
     const distinct = new Set(runners).size;
     if (distinct >= 2) out.push({ nodeId, runners, distinct });
   }
-  return out;
-}
-
-export interface RelayHandoff {
-  nodeId: string;
-  igtMs: number;
-  /** The runner who played just before; null when unknown. */
-  from: string | null;
-  to: string;
-}
-
-/** Every baton take, in history order, whose taker differs from the runner who
- * played just before it. */
-export function relayHandoffs(
-  history: readonly ZoneHistoryEntry[] | null | undefined,
-  names: ReadonlyMap<string, string>,
-): RelayHandoff[] {
-  const out: RelayHandoff[] = [];
-  let prev: string | null = null;
-  relaySteps(history ?? [], names, (nodeId, name, igtMs) => {
-    if (igtMs !== null && name !== prev) {
-      out.push({ nodeId, igtMs, from: prev, to: name });
-    }
-    prev = name;
-  });
   return out;
 }

@@ -172,6 +172,137 @@ describe("buildRunnerTimeline", () => {
   });
 });
 
+describe("relay holders per layer", () => {
+  const r1 = { runner_id: "r1" };
+  const r2 = { runner_id: "r2" };
+  const holders = (history: ZoneHistoryEntry[], status = "finished") =>
+    timeline(history, status).layers.map((v) => v?.holders);
+
+  it("names the holder at each arrival first, then each take of the layer", () => {
+    expect(
+      holders([
+        at("start", 0, { type: "spawn", ...r1 }),
+        at("a1", 10_000, {
+          type: "fog",
+          ...r1,
+          relay_takes: [{ runner_id: "r2", igt_ms: 15_000 }],
+        }),
+        // The receiver's arrival re-fires the zone's entry flag.
+        at("a1", 15_100, { type: "fog", ...r2 }),
+        at("a2", 40_000, { type: "fog", ...r2 }),
+        at("boss", 70_000, {
+          type: "fog",
+          ...r2,
+          relay_takes: [{ runner_id: "r1", igt_ms: 80_000 }],
+        }),
+      ]),
+    ).toEqual([["r1"], ["r1", "r2"], ["r2"], ["r2", "r1"]]);
+  });
+
+  it("puts a swap known only from the entries on the layer of the new holder's first entry", () => {
+    expect(
+      holders([
+        at("start", 0, r1),
+        at("a1", 10_000, r1),
+        at("a1", 15_100, r2),
+        at("a2", 40_000, r2),
+        at("boss", 70_000, r2),
+      ]),
+    ).toEqual([["r1"], ["r1", "r2"], ["r2"], ["r2"]]);
+  });
+
+  it("credits a swap no take recorded to the depth whose gate the new holder crossed", () => {
+    // The receiver did not re-enter the zone: their first entry is the next
+    // layer's arrival, so they held the baton at the end of the layer before.
+    expect(
+      holders([
+        at("start", 0, r1),
+        at("a1", 10_000, r1),
+        at("a2", 40_000, r2),
+        at("boss", 70_000, r2),
+      ]),
+    ).toEqual([["r1"], ["r1", "r2"], ["r2"], ["r2"]]);
+  });
+
+  it("puts a take recorded during a detour on the depth where the time went, like its deaths", () => {
+    const t = timeline([
+      at("start", 0, r1),
+      at("a1", 10_000, r1),
+      at("a2", 40_000, r1),
+      // Warped back to the start, then through the other branch.
+      at("start", 50_000, { type: "backtrack", ...r1 }),
+      at("b1", 55_000, {
+        ...r1,
+        deaths: 1,
+        relay_takes: [{ runner_id: "r2", igt_ms: 60_000 }],
+      }),
+      at("b2", 70_000, r2),
+      at("boss", 90_000, r2),
+    ]);
+    expect(t.layers.map((v) => v?.holders)).toEqual([
+      ["r1"],
+      ["r1"],
+      ["r1", "r2"],
+      ["r2"],
+    ]);
+    expect(t.layers.map((v) => v?.deaths)).toEqual([0, 0, 1, 0]);
+  });
+
+  it("reads no holder from a backtrack, and a self-retake changes nothing", () => {
+    expect(
+      holders([
+        at("start", 0, r1),
+        at("a1", 10_000, {
+          ...r1,
+          relay_takes: [{ runner_id: "r1", igt_ms: 12_000 }],
+        }),
+        at("start", 13_000, { type: "backtrack", ...r2 }),
+        at("a2", 40_000, r1),
+        at("boss", 70_000, r1),
+      ]),
+    ).toEqual([["r1"], ["r1"], ["r1"], ["r1"]]);
+  });
+
+  it("keeps the holder through entries that name nobody", () => {
+    expect(
+      holders(
+        [at("start", 0, r1), at("a1", 10_000), at("a2", 40_000)],
+        "playing",
+      ),
+    ).toEqual([["r1"], ["r1"], ["r1"], undefined]);
+  });
+
+  it("a solo history has no holder", () => {
+    expect(
+      holders([
+        at("start", 0),
+        at("a1", 10_000),
+        at("a2", 40_000),
+        at("boss", 70_000),
+      ]),
+    ).toEqual([[], [], [], []]);
+  });
+
+  it("hands each detail row its layer's holders", () => {
+    const team = {
+      id: "t",
+      igtMs: 100_000,
+      timeline: timeline([
+        at("start", 0, r1),
+        at("a1", 10_000, {
+          ...r1,
+          relay_takes: [{ runner_id: "r2", igt_ms: 15_000 }],
+        }),
+        at("a2", 40_000, r2),
+        at("boss", 70_000, r2),
+      ]),
+    };
+    const gaps = selectionGaps(new Map([["t", team.timeline]]), T);
+    const [column] = buildLayerDetail(1, [team], gaps, new Map());
+    expect(column.rows[0].holders).toEqual(["r1", "r2"]);
+  });
+});
+
 describe("selectionGaps", () => {
   // a enters layers 1 and 3 first, b enters layer 2 and the finish first.
   const a = timeline(
@@ -1017,49 +1148,73 @@ describe("boss kill times", () => {
 });
 
 describe("swapMarks", () => {
-  const layers = new Map([
-    ["a", 2],
-    ["b", 2],
-    ["c", 4],
-    ["d", 1],
+  const names = new Map([
+    ["r1", "Alice"],
+    ["r2", "Bob"],
   ]);
-  const gaps = [0, 1000, 2000, 4000, 5000];
-  const h = (nodeId: string, from: string | null, to: string) => ({
-    nodeId,
-    igtMs: 1,
-    from,
-    to,
-  });
+  const swapping = (status: string) =>
+    timeline(
+      [
+        at("start", 0, { runner_id: "r1" }),
+        at("a1", 10_000, {
+          runner_id: "r1",
+          relay_takes: [{ runner_id: "r2", igt_ms: 15_000 }],
+        }),
+        at("a2", 40_000, { runner_id: "r2" }),
+        at("boss", 70_000, {
+          runner_id: "r2",
+          relay_takes: [
+            { runner_id: "r1", igt_ms: 80_000 },
+            { runner_id: "ghost", igt_ms: 85_000 },
+            { runner_id: "r2", igt_ms: 90_000 },
+          ],
+        }),
+      ],
+      status,
+    );
 
-  it("groups a layer's handoffs on its segment middle, or its entry on the last layer", () => {
+  it("marks each layer with a swap on its segment middle, its handoffs in order", () => {
     expect(
-      swapMarks(
-        [
-          h("a", "Alice", "Bob"),
-          h("b", "Bob", "Carol"),
-          h("c", "Carol", "Alice"),
-        ],
-        layers,
-        gaps,
-      ),
+      swapMarks(swapping("finished"), [0, 1000, 2000, 4000, 5000], names),
     ).toEqual([
-      { layer: 2, gapMs: 3000, labels: ["Alice → Bob", "Bob → Carol"] },
-      { layer: 4, gapMs: 5000, labels: ["Carol → Alice"] },
+      { layer: 1, gapMs: 1500, open: false, labels: ["Alice → Bob"] },
+      {
+        layer: 3,
+        gapMs: 4500,
+        open: false,
+        labels: ["Bob → Alice", "Alice → Bob"],
+      },
     ]);
   });
 
-  it("skips a layer with no gap or an unknown node, and names an unknown giver", () => {
+  it("puts an open layer's mark on the line's end, at its entry", () => {
     expect(
-      swapMarks([h("d", "A", "B"), h("zz", "A", "B")], layers, [
-        0,
-        null,
-        2,
-        3,
-        4,
-      ]),
+      swapMarks(swapping("playing"), [0, 1000, 2000, 4000, null], names).at(-1),
+    ).toEqual({
+      layer: 3,
+      gapMs: 4000,
+      open: true,
+      labels: ["Bob → Alice", "Alice → Bob"],
+    });
+  });
+
+  it("no mark without names, on a layer without a gap, or where strangers alone changed hands", () => {
+    expect(
+      swapMarks(swapping("finished"), [0, 1000, 2000, 4000, 5000], new Map()),
     ).toEqual([]);
-    expect(swapMarks([h("a", null, "Bob")], layers, gaps)[0].labels).toEqual([
-      "? → Bob",
+    expect(
+      swapMarks(swapping("finished"), [0, null, 2000, null, null], names),
+    ).toEqual([]);
+    const stranger = timeline([
+      at("start", 0, { runner_id: "r1" }),
+      at("a1", 10_000, {
+        runner_id: "r1",
+        relay_takes: [
+          { runner_id: "ghost", igt_ms: 12_000 },
+          { runner_id: "r1", igt_ms: 13_000 },
+        ],
+      }),
     ]);
+    expect(swapMarks(stranger, [0, 1000, 2000, null, null], names)).toEqual([]);
   });
 });

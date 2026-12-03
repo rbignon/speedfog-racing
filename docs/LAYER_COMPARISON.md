@@ -51,6 +51,17 @@ layer and the per-layer view is always defined.
 - **Deaths** of a layer: those of the entries recorded between its arrival
   and the next layer's, whatever layer their node belongs to. A death during
   a detour lands on the layer where the time was lost.
+- **Holders** of a layer (relay races): who held the team's baton over the
+  same window as its deaths, in play order: the holder at its arrival, then
+  each new one an entry names (its `runner_id`, the holder who wrote it; a
+  backtrack names nobody) or a recorded take names (`relay_takes`, on the
+  entry of the zone the receiver restarts). A runner who comes back is listed
+  again. A history without `runner_id` (a solo race, or one from before the
+  server recorded runners) names nobody. Without take records (the relay
+  beta), a swap shows where the receiver's first entry puts it: usually the
+  restart zone's re-entry, on the layer where it happened. A receiver whose
+  first entry is a layer's arrival crossed that layer's fog gate, so held the
+  baton at the end of the layer before: the swap goes there.
 - **Gap**: a runner's arrival minus the earliest arrival of the selected
   runners who reached that layer.
 - **vs best**: time on the layer minus the shortest one in the selection,
@@ -85,13 +96,15 @@ layer and the per-layer view is always defined.
   the charter skull on the layer's segment (count beside it above one). A
   runner out of the race ends on a terminus bar; a playing runner's line
   stops at the entry of its current layer.
-- On a relay race, a selected team's baton swaps show as a small diamond in
-  the line's color, hanging below the line at the segment's middle of the
-  layer where runners swapped (`swapMarks`, from `relayHandoffs`; a solo
-  row has none). On an open layer (a playing team's current layer, an out
-  team's last one) the line stops at the entry, so the mark falls back to the
-  entry gap at the column centre, past the line's end; deaths skip open
-  layers. Its tooltip lists each "Giver -> Taker" of the layer, one per line. The skull sits above the line, so the two never overlap.
+- On a relay race, a selected team's baton swaps show as a metro
+  interchange on its line: a light disc ringed in the line's color, on each
+  layer whose holders changed (`swapMarks`, from the layer's holders; a solo
+  row has none). It sits on the line at the middle of the layer's segment. On
+  an open layer (a playing team's current layer, an out team's last one) the
+  line stops at the entry, and the ring stands just past its end, inside the
+  layer's band and clear of an out team's terminus bar. Its tooltip lists
+  each "Giver -> Taker" of the layer, one per line. A death skull on the
+  same layer rises a few pixels, clear of the ring.
 - The chart follows the map's horizontal pan and zoom. `ZoomableSvg` binds
   out its view: `zoom` and `panX`, plus how it renders layout units,
   `viewScale` (pixels per unit, measured on its own svg) and `viewOriginX`
@@ -131,6 +144,12 @@ The widths come from container queries on the panel, not the viewport: with
 the chat open, the main column is far narrower than the screen. A runner row
 fits on one line when its node column is at least 21rem wide, and wraps onto
 two lines otherwise.
+
+On a relay race, a line under each team row names its holders on the depth:
+the holder alone, or, when the baton changed hands there, the chart's
+interchange ring then the holders in play order ("Alice -> Bob"). It shows
+in both modes of the switch below, and not at all when the history names
+nobody.
 
 A column's header is the node's name, a "Boss:" line listing the boss(es)
 actually fought there when the seed randomizes bosses (the same rule as the
@@ -176,8 +195,10 @@ non-playing runner's IGT, i.e. a finish time), so live ticks rebuild
 nothing. When it does change,
 `buildTimelines` hands back each runner's previous timeline while that
 runner's history array (replaced, never edited in place), status and finish
-time hold, so one runner's new zone rebuilds one timeline. The panel reads
+time hold, so one runner's new zone rebuilds one timeline. A relay team's
+holders come with its timeline, and their names from a map kept while the
+members' id/name pairs hold. The panel reads
 the ticking participants only while it shows a playing runner's current
 depth, for that runner's time so far. Pan and zoom move the lines through
-one SVG group transform, and only reposition the death skulls and axis
-labels.
+one SVG group transform, and only reposition the death skulls, the swap
+rings and axis labels.

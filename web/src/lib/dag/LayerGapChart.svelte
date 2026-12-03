@@ -53,7 +53,13 @@
   const PLOT_HEIGHT = HEIGHT - TOP - BOTTOM;
   const SKULL_SIZE = 12;
   const TERMINUS_HALF = 6;
-  const SWAP_HALF = 4;
+  // A swap is a metro interchange: a light disc ringed in the line's color.
+  const SWAP_RADIUS = 4.5;
+  // An open layer's ring stands just past the line's end, inside the layer's
+  // band and clear of a terminus bar.
+  const SWAP_OPEN_OFFSET = SWAP_RADIUS + 4;
+  // A death skull over a swap ring rises clear of the ring's stroke.
+  const SWAP_SKULL_LIFT = 3;
 
   let svgEl: SVGSVGElement | undefined = $state();
   let frameWidth = $state(0);
@@ -192,7 +198,11 @@
         {#each lines as line (line.id)}
           {#each line.series.deathMarks as mark (mark.layer)}
             {@const markX = px(layerXs[mark.layer])}
-            {@const markY = y(mark.midGapMs)}
+            {@const markY =
+              y(mark.midGapMs) -
+              (line.swaps?.some((s) => s.layer === mark.layer)
+                ? SWAP_SKULL_LIFT
+                : 0)}
             <g
               class="skull"
               transform="translate({markX - SKULL_SIZE / 2} {markY -
@@ -211,21 +221,22 @@
           {/each}
         {/each}
 
-        <!-- A swap diamond hangs below its line, the death skull sits above
-             it: the two never overlap on one segment. -->
+        <!-- A swap ring sits on its line at the middle of the layer's
+             segment; on an open layer, just past the line's end. A death
+             skull on the same layer rises above it. -->
         {#each lines as line (line.id)}
           {#each line.swaps ?? [] as mark (mark.layer)}
-            {@const markX = px(layerXs[mark.layer])}
-            {@const markY = y(mark.gapMs) + SWAP_HALF + 2}
-            <path
+            <circle
               class="swap"
-              d="M{markX} {markY - SWAP_HALF}L{markX +
-                SWAP_HALF} {markY}L{markX} {markY + SWAP_HALF}L{markX -
-                SWAP_HALF} {markY}Z"
-              fill={line.color}
+              cx={mark.open
+                ? px(gates[mark.layer]) + SWAP_OPEN_OFFSET
+                : px((gates[mark.layer] + gates[mark.layer + 1]) / 2)}
+              cy={y(mark.gapMs)}
+              r={SWAP_RADIUS}
+              stroke={line.color}
             >
               <title>{mark.labels.join("\n")}</title>
-            </path>
+            </circle>
           {/each}
         {/each}
 
@@ -324,6 +335,11 @@
 
   .skull {
     fill: var(--color-danger);
+  }
+
+  .swap {
+    fill: var(--color-text);
+    stroke-width: 2.5;
   }
 
   .skull-count {

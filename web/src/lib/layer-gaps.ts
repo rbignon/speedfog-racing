@@ -7,11 +7,12 @@
  *
  * Conventions (docs/LAYER_COMPARISON.md): a layer's arrival is the first
  * history entry on it; its node is the one the runner left it through; its
- * deaths are the ones recorded between its arrival and the next layer's.
+ * deaths are the ones recorded between its arrival and the next layer's, and
+ * so are a relay team's holders.
  */
 
 import type { ZoneHistoryEntry } from "$lib/zone-history";
-import type { RelayHandoff } from "$lib/relay";
+import { relayRunnerNames } from "$lib/relay";
 import { isOutOfRace } from "$lib/format";
 import { BASE_GAP, NODE_AREA } from "$lib/dag/constants";
 
@@ -25,6 +26,10 @@ export interface NodeKill {
 
 /** Shared by every visit without a kill: a timeline holds one per layer. */
 const NO_KILLS: readonly NodeKill[] = [];
+/** Shared by every visit that names no holder (solo runners, histories from
+ * before the server stamped runners). */
+const NO_HOLDERS: readonly string[] = [];
+const NO_TAKES: Readonly<NonNullable<ZoneHistoryEntry["relay_takes"]>> = [];
 
 export interface LayerVisit {
   /** IGT of the first history entry on a node of this layer. */
@@ -45,6 +50,10 @@ export interface LayerVisit {
   /** One per node of this layer with a recorded boss kill, wherever in the
    * history the kill landed. */
   kills: readonly NodeKill[];
+  /** A relay team's holders in the layer's time window, as participant ids in
+   * play order: the holder at its arrival, then each new one an entry or a
+   * recorded take names. Empty when the history names no runner. */
+  holders: readonly string[];
 }
 
 export interface RunnerTimeline {
@@ -97,6 +106,40 @@ export function buildRunnerTimeline(
     else killsByLayer.set(layer, [kill]);
   }
 
+  // A relay team's holders: `holderBefore[i]` holds the baton as entry i
+  // begins, `named[i]` lists the new holders entry i names (its own runner,
+  // then its recorded takes). A backtrack goes back to a zone already played
+  // and names nobody; an entry that names nobody keeps the holder. The
+  // runner who writes a layer's arrival crossed its fog gate, so held the
+  // baton at the end of the window before: a swap no take recorded (a
+  // receiver who did not re-enter the zone) goes there, where it happened.
+  const arrivals = new Set(firstIdx.values());
+  const holderBefore: (string | null)[] = [];
+  const named: (string[] | null)[] = [];
+  let holder: string | null = null;
+  entries.forEach(({ entry }, i) => {
+    const own = entry.type === "backtrack" ? undefined : entry.runner_id;
+    if (own && own !== holder && i > 0 && arrivals.has(i)) {
+      holder = own;
+      (named[i - 1] ??= []).push(holder);
+    }
+    holderBefore.push(holder);
+    let changes: string[] | null = null;
+    if (entry.type !== "backtrack") {
+      if (own && own !== holder) {
+        holder = own;
+        (changes ??= []).push(holder);
+      }
+      for (const take of entry.relay_takes ?? NO_TAKES) {
+        if (take.runner_id !== holder) {
+          holder = take.runner_id;
+          (changes ??= []).push(holder);
+        }
+      }
+    }
+    named.push(changes);
+  });
+
   // A layer the history can place: reached, and not first recorded after
   // the next layer.
   const placed = (layer: number): boolean => {
@@ -128,9 +171,13 @@ export function buildRunnerTimeline(
     const arrivalIgt = entries[start].entry.igt_ms;
     let exitNodeId = entries[start].entry.node_id;
     let deaths = 0;
+    const atArrival = holderBefore[start];
+    const holders: string[] = atArrival === null ? [] : [atArrival];
     for (let i = start; i < end; i++) {
       if (entries[i].layer === layer) exitNodeId = entries[i].entry.node_id;
       deaths += entries[i].entry.deaths ?? 0;
+      const changes = named[i];
+      if (changes) holders.push(...changes);
     }
     let exitEntryIgt = arrivalIgt;
     for (let i = start; i < end; i++) {
@@ -161,6 +208,7 @@ export function buildRunnerTimeline(
           : leftIgt - exitEntryIgt,
       deaths,
       kills: killsByLayer.get(layer) ?? NO_KILLS,
+      holders: holders.length > 0 ? holders : NO_HOLDERS,
     };
   }
 
@@ -321,39 +369,42 @@ export function gapSeries(
 export interface SwapMark {
   layer: number;
   gapMs: number;
+  /** The layer has no known exit (a playing team's current one, an out
+   * team's last): the mark sits at its entry. */
+  open: boolean;
   /** One "Giver -> Taker" per handoff on the layer, in order. */
   labels: string[];
 }
 
 /**
- * A relay team's baton swaps, one mark per layer holding a handoff. The mark
- * sits on the layer's segment middle when both its ends are known, else on
- * the entry gap (an open layer, a playing team's current one or an out team's
- * last, has no end: its mark sits at the entry gap at the column centre, past
- * the line's end, where deaths skip it); a layer with no known entry gap, or
- * an unknown node, has none.
+ * A relay team's baton swaps, one mark per layer whose holders changed, read
+ * from the layer's `holders` and named from `names` (an id it lacks is
+ * skipped). The mark sits on the layer's segment middle when both its ends
+ * are known, else at its entry gap (the chart draws it just inside the
+ * layer, past the line's end). A layer with no known entry gap has none.
  */
 export function swapMarks(
-  handoffs: readonly RelayHandoff[],
-  nodeLayers: Map<string, number>,
+  timeline: RunnerTimeline,
   gaps: (number | null)[],
+  names: ReadonlyMap<string, string>,
 ): SwapMark[] {
-  const byLayer = new Map<number, string[]>();
-  for (const h of handoffs) {
-    const layer = nodeLayers.get(h.nodeId);
-    if (layer === undefined || gaps[layer] == null) continue;
-    const label = `${h.from ?? "?"} \u2192 ${h.to}`;
-    const labels = byLayer.get(layer);
-    if (labels) labels.push(label);
-    else byLayer.set(layer, [label]);
-  }
-  return [...byLayer]
-    .sort((a, b) => a[0] - b[0])
-    .map(([layer, labels]) => {
-      const from = gaps[layer]!;
-      const to = gaps[layer + 1];
-      return { layer, gapMs: to == null ? from : (from + to) / 2, labels };
-    });
+  const marks: SwapMark[] = [];
+  timeline.layers.forEach((visit, layer) => {
+    const from = gaps[layer];
+    if (!visit || visit.holders.length < 2 || from == null) return;
+    const holders = relayRunnerNames(visit.holders, names);
+    if (holders.length < 2) return;
+    const labels = holders
+      .slice(1)
+      .map((to, i) => `${holders[i]} \u2192 ${to}`);
+    const to = gaps[layer + 1];
+    marks.push(
+      to == null
+        ? { layer, gapMs: from, open: true, labels }
+        : { layer, gapMs: (from + to) / 2, open: false, labels },
+    );
+  });
+  return marks;
 }
 
 export interface NodeFieldStats {
@@ -454,6 +505,8 @@ export interface DetailRow {
   /** The node first entered, when the runner left through another one. */
   backedOutOf: string | null;
   detourMs: number | null;
+  /** A relay team's holders on the layer (`LayerVisit.holders`). */
+  holders: readonly string[];
 }
 
 export interface DetailColumn {
@@ -557,6 +610,7 @@ export function buildLayerDetail(
         backedOut && visit.exitEntryIgt >= visit.arrivalIgt
           ? visit.exitEntryIgt - visit.arrivalIgt
           : null,
+      holders: visit.holders,
     });
   }
 
