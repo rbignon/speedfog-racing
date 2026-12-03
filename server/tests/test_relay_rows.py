@@ -430,3 +430,20 @@ async def test_death_counts_aggregate_over_team_rows(relay_race):
     rows = leaderboard_entries(relay_race, relay_race.seed.graph_json)
 
     assert aggregate_death_counts(rows) == {"n1": 3}
+
+
+async def test_a_setup_row_names_its_first_runner(rr_session):
+    async with rr_session() as db:
+        users = await _users(db, 3)
+        race = await make_relay_race(db, users[0], team_size=2, teams=[[users[1], users[2]], []])
+        race_id = race.id
+    async with rr_session() as db:
+        race = await _load(db, race_id)
+        graph = race.seed.graph_json
+        rows = {
+            r.team.name: participant_to_info(r, graph_json=graph)
+            for r in leaderboard_entries(race, graph)
+        }
+
+    assert (rows["Team 1"].relay_holder, rows["Team 1"].relay_holder_id) == ("Runner 1", None)
+    assert rows["Team 2"].relay_holder is None

@@ -150,14 +150,19 @@ pub fn pulse_alpha(elapsed: Duration) -> f32 {
     PULSE_MIN + (1.0 - PULSE_MIN) * wave
 }
 
-/// What a team's leaderboard row says of its baton: the holder's name while
-/// the team is ready or playing, `FREE_HOLDER` for a playing team that names
-/// none, nothing otherwise (a team not in play, a name left blank).
+/// What a team's leaderboard row says of its baton: the holder's name from
+/// setup to the end of play (in setup, the first runner, who will start),
+/// `FREE_HOLDER` for a playing team that names none, nothing otherwise (a
+/// finished or out team, a name left blank).
 pub fn row_holder(status: ParticipantStatus, holder: Option<&str>) -> Option<&str> {
     let playing = status == ParticipantStatus::Playing;
     match holder.map(str::trim) {
         Some("") => None,
-        Some(name) => (playing || status == ParticipantStatus::Ready).then_some(name),
+        Some(name) => matches!(
+            status,
+            ParticipantStatus::Registered | ParticipantStatus::Ready | ParticipantStatus::Playing
+        )
+        .then_some(name),
         None => playing.then_some(FREE_HOLDER),
     }
 }
@@ -828,16 +833,19 @@ mod tests {
     }
 
     #[test]
-    fn a_team_row_names_its_holder_only_while_the_team_is_in_play() {
+    fn a_team_row_names_its_holder_from_setup_to_the_end_of_play() {
         use ParticipantStatus::*;
         assert_eq!(row_holder(Playing, Some("Kahleeya")), Some("Kahleeya"));
         // The first runner, from the countdown on.
         assert_eq!(row_holder(Ready, Some("Kahleeya")), Some("Kahleeya"));
         // A playing team that names nobody: its baton is free.
         assert_eq!(row_holder(Playing, None), Some(FREE_HOLDER));
+        // In setup the row names the first runner, who will start.
+        assert_eq!(row_holder(Registered, Some("Kahleeya")), Some("Kahleeya"));
         // Before the start nobody plays, and nothing is free to take.
         assert_eq!(row_holder(Ready, None), None);
-        for status in [Registered, Finished, Abandoned, Disqualified, Unknown] {
+        assert_eq!(row_holder(Registered, None), None);
+        for status in [Finished, Abandoned, Disqualified, Unknown] {
             assert_eq!(row_holder(status, Some("Kahleeya")), None, "{status:?}");
             assert_eq!(row_holder(status, None), None, "{status:?}");
         }

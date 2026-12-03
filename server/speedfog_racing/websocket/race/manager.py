@@ -21,7 +21,7 @@ from speedfog_racing.services.chat_access import (
 from speedfog_racing.services.debug_flags import can_see_debug_flags
 from speedfog_racing.services.layer_service import get_layer_for_node, get_tier_for_node
 from speedfog_racing.services.race_items import PendingReport
-from speedfog_racing.services.relay import FightPhase, RelayTeamRow, holds_baton
+from speedfog_racing.services.relay import FightPhase, RelayTeamRow, first_runner, holds_baton
 from speedfog_racing.services.twitch_live import twitch_live_service
 from speedfog_racing.websocket.handler import close_evicted
 from speedfog_racing.websocket.race.projection import (
@@ -962,7 +962,9 @@ def relay_team_to_info(
     reads READY in setup once the first runner is); ``mod_connected``,
     ``is_live`` and ``stream_url`` follow the holder. Nobody plays while the
     baton is free (its nominal holder waits like the others), so the row then
-    names no holder. No badge and no name template.
+    names no holder. In setup the row names its first runner as ``relay_holder``
+    (``relay_holder_id`` stays null: the members read "playing" from it).
+    No badge and no name template.
     """
     team = row.team
     connected = connected_ids or set()
@@ -972,6 +974,10 @@ def relay_team_to_info(
         tier = get_tier_for_node(team.current_zone, graph_json)
     holder = row.holder if holds_baton(team, team.holder_id) else None
     holder_username = holder.user.twitch_username if holder else None
+    # In setup nobody holds the baton yet: the row names the runner who will start.
+    named = holder
+    if named is None and team.status == ParticipantStatus.REGISTERED:
+        named = first_runner(team, row.members)
     members = [relay_member_wire(m, connected=connected, ready=ready_ids) for m in row.members]
     return ParticipantInfo(
         id=str(team.id),
@@ -995,8 +1001,8 @@ def relay_team_to_info(
         stream_url=twitch_live_service.stream_url(holder_username) if holder_username else None,
         daily_points=daily_points,
         weapons=weapons,
-        relay_holder=(holder.user.twitch_display_name or holder.user.twitch_username)
-        if holder
+        relay_holder=(named.user.twitch_display_name or named.user.twitch_username)
+        if named
         else None,
         relay_holder_id=str(holder.id) if holder else None,
         relay_cap=row.cap,
