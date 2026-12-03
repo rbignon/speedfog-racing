@@ -335,8 +335,8 @@
       return initialRace.participants.map((p) => ({
         ...p,
         liveStatus: members.get(p.id)?.status,
-        isLive: false,
-        streamUrl: null as string | null,
+        isLive: members.get(p.id)?.is_live ?? false,
+        streamUrl: members.get(p.id)?.stream_url ?? null,
       }));
     }
     const wsMap = new Map(

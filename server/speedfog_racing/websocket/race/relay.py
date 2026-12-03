@@ -68,6 +68,7 @@ from speedfog_racing.services.relay import (
     team_fight,
     team_loot,
 )
+from speedfog_racing.services.twitch_live import twitch_live_service
 from speedfog_racing.websocket.handler import extract_boss_flags, is_igt_plausible
 from speedfog_racing.websocket.schemas import (
     CharacterState,
@@ -129,6 +130,8 @@ def relay_member_wire(
         online=member.id in connected,
         ready=member.id in connected and member.id in ready,
         validated=member.relay_validated,
+        is_live=twitch_live_service.is_live(member.user.twitch_username),
+        stream_url=twitch_live_service.stream_url(member.user.twitch_username),
     )
 
 

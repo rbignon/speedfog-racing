@@ -11,6 +11,7 @@ from speedfog_racing import database as db_module
 from speedfog_racing.database import Base
 from speedfog_racing.models import Participant, ParticipantStatus, Race, RelayTeam, User
 from speedfog_racing.services.relay import leaderboard_entries, load_relay_row
+from speedfog_racing.services.twitch_live import twitch_live_service
 from speedfog_racing.websocket.race import spectator as race_spectator
 from speedfog_racing.websocket.race.manager import (
     ConnectionManager,
@@ -116,6 +117,24 @@ async def test_team_row_is_participant_shaped(relay_race):
         (str(other.id), False),
     ]
     assert all(m.status == "playing" and not m.ready for m in info.relay_members)
+
+
+async def test_team_row_marks_each_live_member(relay_race, monkeypatch):
+    graph = relay_race.seed.graph_json
+    team = _team(relay_race, "Team 1")
+    waiting = next(
+        p for p in relay_race.participants if p.relay_team_id == team.id and p.id != team.holder_id
+    )
+    monkeypatch.setattr(twitch_live_service, "live_usernames", {waiting.user.twitch_username})
+    row = next(r for r in leaderboard_entries(relay_race, graph) if r.id == team.id)
+    info = participant_to_info(row, graph_json=graph)
+    members = {m.participant_id: m for m in info.relay_members or []}
+    assert (members[str(waiting.id)].is_live, members[str(waiting.id)].stream_url) == (
+        True,
+        f"https://twitch.tv/{waiting.user.twitch_username}",
+    )
+    assert members[str(team.holder_id)].is_live is False
+    assert info.is_live is False  # the row's own badge still follows the holder
 
 
 async def test_team_row_follows_the_holder_connection(relay_race):

@@ -414,6 +414,18 @@
                     {:else}
                       <span class="member-name">{member.name}</span>
                     {/if}
+                    {#if member.is_live}
+                      {@const login =
+                        memberUsers[member.participant_id]?.twitch_username}
+                      {#if member.stream_url || login}
+                        <LiveBadge
+                          href={member.stream_url ??
+                            `https://twitch.tv/${login}`}
+                          small
+                          onclick={(e) => e.stopPropagation()}
+                        />
+                      {/if}
+                    {/if}
                     <span
                       class="member-state"
                       class:playing={state.startsWith("playing")}>{state}</span

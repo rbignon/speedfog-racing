@@ -189,6 +189,9 @@ class RelayMember(BaseModel):
     # The member's last relay_ready (false when offline).
     ready: bool
     validated: bool
+    # The member's own Twitch live state (the team row's badge follows the holder).
+    is_live: bool = False
+    stream_url: str | None = None
 
 
 # The wire range of a CharacterState integer: what the mod's integer types hold,

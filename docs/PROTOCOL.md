@@ -670,7 +670,7 @@ Sent only on a relay race. `RelayInfo` is the one place a mod reads relay state:
 
 `CharacterState`: the single field `grace_flags`, at most 1000 event flags of the lit graces, each an integer from 0 to 2^31 - 1 (2147483647). A handoff carries the graces and nothing of the character: each runner keeps their own. A `relay_state` out of these bounds is dropped like any malformed message, so a stored state always fits the mod's types. A state carrying other fields (`attributes`, `level`, `runes`, `items`: the shape before this one) is accepted and read as its graces.
 
-`RelayMember`: `{participant_id, name, zones, status, online, ready, validated}`. `ready` is the member's last `relay_ready`, false when offline; `status` is any participant status.
+`RelayMember`: `{participant_id, name, zones, status, online, ready, validated, is_live, stream_url}`. `ready` is the member's last `relay_ready`, false when offline; `status` is any participant status.
 
 `RelayLootItem`: `{id, qty, gem?}`, an item as the mod's give function takes it: `id` from 0 to 2^32 - 1 (the param id with its category in the top bits), `qty` from 1 to 999, and `gem`, the ash of war a weapon comes with (its `EquipParamGem` row id, with no category in the top bits, from 1 to 2^31 - 1), sent only when set: an item without one is `{id, qty}`. The mod reads an absent `gem` and a null one alike, as none.
 
@@ -1351,14 +1351,14 @@ The mod parses the hex strings to RGBA on receipt and caches the resolved colors
 
 On a relay race `race_state`, `leaderboard_update` and `player_update` carry one `ParticipantInfo` per team instead of one per runner (`auth_ok.participants` too). The row is participant-shaped: `id` is the team id, `twitch_display_name` the team name, `twitch_username` is `team-<first 8 characters of the id>`, the progress fields (`status`, zone, layer, `igt_ms`, `death_count`, `zone_history`, `layer_entry_igts`) come from the team (in setup, `status` reads `ready` once the team's first runner is ready, `registered` before, while `RelayInfo.team_status` stays `registered` until the start), `color_index` is the team's, `mod_connected` is whether the holder's mod is connected, `is_live` and `stream_url` are the holder's, and there is no badge and no name template. Teams rank exactly like runners (`sort_leaderboard`). Four optional fields ride every message that carries the row, and are `null` on every other race:
 
-| Field             | Type            | Description                                                                                                  |
-| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------ |
-| `relay_holder`    | `string?`       | Display name of the member holding the baton; null while the baton is free                                   |
-| `relay_holder_id` | `string?`       | The holder's participant id (tells the holder from the waiting members); null like the name                  |
-| `relay_cap`       | `int?`          | The team's current cap in zones per runner (it moves when a member's save is validated or a member goes out) |
-| `relay_members`   | `RelayMember[]` | The members: `{ participant_id, name, zones, status, online, ready, validated }` (see below)                 |
+| Field             | Type            | Description                                                                                                       |
+| ----------------- | --------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `relay_holder`    | `string?`       | Display name of the member holding the baton; null while the baton is free                                        |
+| `relay_holder_id` | `string?`       | The holder's participant id (tells the holder from the waiting members); null like the name                       |
+| `relay_cap`       | `int?`          | The team's current cap in zones per runner (it moves when a member's save is validated or a member goes out)      |
+| `relay_members`   | `RelayMember[]` | The members: `{ participant_id, name, zones, status, online, ready, validated, is_live, stream_url }` (see below) |
 
-`RelayMember.status` is any participant status value (`registered` in setup, and during the race for a member who has not shown up yet; `finished` or `disqualified` at the end). `online` is whether the member's mod is connected; `ready` is the member's last `relay_ready` and is `false` when offline. Entries of a team's `zone_history` carry a `runner_id` (the participant id of the holder when the entry was written) once the progress handlers write them. Of these fields the mod reads `relay_holder` only (the holders' column of its leaderboard).
+`RelayMember.status` is any participant status value (`registered` in setup, and during the race for a member who has not shown up yet; `finished` or `disqualified` at the end). `online` is whether the member's mod is connected; `ready` is the member's last `relay_ready` and is `false` when offline. Entries of a team's `zone_history` carry a `runner_id` (the participant id of the holder when the entry was written) once the progress handlers write them. `is_live` and `stream_url` are the member's own Twitch live state (the row's own `is_live` follows the holder); the mod ignores them. Of these fields the mod reads `relay_holder` only (the holders' column of its leaderboard).
 
 **Note:** The mod's Rust `ParticipantInfo` struct only declares a subset of these fields (`id`, `twitch_username`, `twitch_display_name`, `status`, `current_zone`, `current_layer`, `current_layer_tier`, `igt_ms`, `death_count`, `gap_ms`, `layer_entry_igt`, `layer_entry_igts`, `name_template`, and `relay_holder` of the relay rows). Extra fields like `color_index`, `mod_connected`, `zone_history`, `equipped_badge_id`, and `equipped_name_template_id` are present on the wire but silently ignored by serde.
 

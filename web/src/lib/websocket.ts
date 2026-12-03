@@ -20,6 +20,9 @@ export interface RelayMember {
   /** The member's last relay_ready (false when offline). */
   ready: boolean;
   validated: boolean;
+  /** The member's own Twitch live state (the team row's badge follows the holder). */
+  is_live?: boolean;
+  stream_url?: string | null;
 }
 
 export interface WsParticipant {
