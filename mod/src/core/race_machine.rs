@@ -2270,7 +2270,7 @@ impl RaceMachine {
     }
 
     /// Whether the role turned `Waiting` since `before`: then the zone just
-    /// left is dropped (a waiting runner is not in the world its team is
+    /// left is dropped, as is any zone a live waiting runner holds (a waiting runner is not in the world its team is
     /// playing: its exits must not stay on the panel), and so is a layer
     /// frozen for a reveal that will not come (`pre_reveal_layer`). Turned
     /// while the last take's `relay_taken` is unconfirmed, that take is
@@ -2284,7 +2284,11 @@ impl RaceMachine {
         if turned {
             self.pre_reveal_layer = None;
         }
-        if turned && (self.race_state.current_zone.is_some() || self.pending_zone_update.is_some())
+        // A runner waiting on a live team holds no zone, however it got
+        // there: one waiting from the start never turns, yet may have been
+        // sent the start zone while the team still read as setup.
+        if (turned || self.relay_waiting_live())
+            && (self.race_state.current_zone.is_some() || self.pending_zone_update.is_some())
         {
             self.race_state.current_zone = None;
             self.pending_zone_update = None;
@@ -3055,6 +3059,11 @@ impl RaceMachine {
             } => {
                 if let Some(mid) = message_id {
                     self.in_flight_zone_queries.remove(&mid);
+                }
+                // A waiting runner is not in the world its team plays.
+                if self.relay_waiting_live() {
+                    info!(node = %node_id, "[RELAY] Zone update dropped: waiting");
+                    return effects;
                 }
                 self.last_received_debug = Some(format!("zone_update({})", display_name));
                 info!(node = %node_id, name = %display_name, first = is_first_visit, "[WS] Zone update (pending reveal)");
@@ -15803,6 +15812,59 @@ mod tests {
         // A further waiting update has nothing left to clear.
         m.handle_message(MachineMessage::RelayUpdate(relay_info("waiting")), now);
         assert_eq!(m.zone_version, version + 1);
+    }
+
+    #[test]
+    fn a_runner_waiting_from_the_start_drops_the_start_zone() {
+        let now = Instant::now();
+        let mut m = RaceMachine::new(1, String::new(), false, now);
+        m.handle_message(relay_auth("setup", Some(setup_relay_info())), now);
+        m.handle_message(MachineMessage::RaceStart(10), now);
+        // The start zone arrives while the team still reads as setup.
+        m.handle_message(zone_update("Chapel of Anticipation", None), now);
+        assert!(m.pending_zone_update.is_some());
+        let version = m.zone_version;
+        m.handle_message(
+            MachineMessage::RelayUpdate(relay_info_with("waiting", "ready")),
+            now,
+        );
+        assert!(m.race_state.current_zone.is_none());
+        assert!(m.pending_zone_update.is_none());
+        assert_ne!(m.zone_version, version);
+    }
+
+    #[test]
+    fn the_first_holder_keeps_the_start_zone() {
+        let now = Instant::now();
+        let mut m = RaceMachine::new(1, String::new(), false, now);
+        m.handle_message(relay_auth("setup", Some(setup_relay_info())), now);
+        m.handle_message(MachineMessage::RaceStart(10), now);
+        m.handle_message(zone_update("Chapel of Anticipation", None), now);
+        m.handle_message(
+            MachineMessage::RelayUpdate(relay_info_with("holder", "ready")),
+            now,
+        );
+        assert!(m.pending_zone_update.is_some());
+    }
+
+    #[test]
+    fn a_zone_update_to_a_live_waiting_runner_is_dropped() {
+        let now = Instant::now();
+        let mut m = relay_machine("waiting", now);
+        m.in_flight_zone_queries.insert(
+            7,
+            BufferedZoneQuery {
+                igt_ms: 4,
+                grace_entity_id: None,
+                map_id: None,
+                position: None,
+                play_region_id: None,
+                quit_out: false,
+            },
+        );
+        m.handle_message(zone_update("Stormveil", Some(7)), now);
+        assert!(m.pending_zone_update.is_none());
+        assert!(!m.in_flight_zone_queries.contains_key(&7));
     }
 
     #[test]
