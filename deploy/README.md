@@ -14,6 +14,7 @@ The frontend is built locally and uploaded to the server. The server only needs 
 - PostgreSQL installed and running
 - nginx installed
 - Python 3.11+ (`sudo apt install python3 python3-venv`)
+- Emoji and CJK fonts for the share card images (`sudo apt install fonts-noto-color-emoji fonts-noto-cjk`): the server rasterizes them with its bundled latin faces and falls back to the system fonts for any other glyph, so without these packages an emoji or a CJK name renders as boxes. `deploy.sh` warns when either is missing. Installing them later needs no restart, but the PNGs already cached under `OG_CACHE_DIR` keep their boxes until the next `_TEMPLATE_VERSION` bump (or until the cache is cleared).
 - A domain pointing to the VPS
 
 ## Initial Setup (on the VPS)

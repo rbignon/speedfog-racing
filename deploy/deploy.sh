@@ -16,6 +16,17 @@ if ! ssh "$SERVER" "test -s $APP_DIR/mod/speedfog_racing.dll"; then
     exit 1
 fi
 
+# Share card PNGs draw emoji and CJK names with the host's system fonts (the
+# bundled faces are latin only): warn, without stopping, when they are missing.
+MISSING_FONTS="$(ssh "$SERVER" 'for p in fonts-noto-color-emoji fonts-noto-cjk; do
+    dpkg-query -W -f="\${Status}" "$p" 2>/dev/null | grep -q "ok installed" || printf "%s " "$p"
+done')"
+if [ -n "$MISSING_FONTS" ]; then
+    echo "==> WARNING: missing on the server: $MISSING_FONTS"
+    echo "    Share cards draw emoji and CJK as boxes, and keep them once cached under"
+    echo "    OG_CACHE_DIR. Install: sudo apt install $MISSING_FONTS"
+fi
+
 # --- Local build ---
 
 echo "==> Building frontend..."
