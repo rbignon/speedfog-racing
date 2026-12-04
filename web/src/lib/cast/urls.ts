@@ -1,7 +1,7 @@
 import {
   isEveningScene,
   isSlateScene,
-  sceneLayout,
+  sceneSeatCount,
   type CastSceneId,
 } from "./layout";
 
@@ -73,9 +73,7 @@ export function buildCastUrl(
 
   const params: string[] = [];
 
-  const seats = sceneLayout(scene).holes.filter(
-    (h) => h.role === "pov" || h.role === "hero",
-  ).length;
+  const seats = sceneSeatCount(scene);
   (opts.slots ?? []).slice(0, seats).forEach((name, i) => {
     if (name) params.push(`p${i + 1}=${encodeURIComponent(name)}`);
   });
@@ -98,4 +96,27 @@ export function buildCastUrl(
   }
 
   return `${origin}${path}${params.length ? `?${params.join("&")}` : ""}`;
+}
+
+/**
+ * The URL of a relay team's POV page (see "Relay races" in
+ * docs/CAST_OVERLAYS.md): `/overlay/cast/race/<raceId>/pov?seat=<n>`, then
+ * every named seat (`p1`..`p4`, `-` included) so it seats the same team as
+ * the plates, then `delay` when it is not 0, so it switches on their clock.
+ */
+export function buildTeamPovUrl(
+  origin: string,
+  opts: {
+    raceId: string;
+    seat: number;
+    slots: (string | null)[];
+    delayS?: number;
+  },
+): string {
+  const params = [`seat=${opts.seat}`];
+  opts.slots.slice(0, 4).forEach((name, i) => {
+    if (name) params.push(`p${i + 1}=${encodeURIComponent(name)}`);
+  });
+  if (opts.delayS) params.push(`delay=${opts.delayS}`);
+  return `${origin}/overlay/cast/race/${encodeURIComponent(opts.raceId)}/pov?${params.join("&")}`;
 }

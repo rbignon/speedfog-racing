@@ -43,6 +43,7 @@ export type CastSceneId =
   | "metro"
   | "duel"
   | "browser"
+  | "teams"
   | "talk"
   | "intro"
   | "pause"
@@ -68,6 +69,8 @@ export interface SceneOptions {
   focus?: number;
   /** How many caster cams the desk shows (0, 1 or 2). */
   cams?: number;
+  /** How many team columns the teams scene draws (1 to 4). */
+  teams?: number;
 }
 
 // --- the desk, shared by every scene but talk ------------------------------
@@ -359,6 +362,29 @@ function browserScene(cams: number): CastScene {
   };
 }
 
+// --- the teams scene (relay races) -----------------------------------------
+
+/** The most teams the teams scene draws, as many as the quad seats. */
+const MAX_TEAM_COLUMNS = 4;
+
+// The rosters of a relay race's seated teams, one column per team across the
+// whole main area, above the full desk: the caster presents the teams on cam
+// before the start. Nothing is pierced but the desk's cams.
+function teamsScene(cams: number, teams: number): CastScene {
+  const n = Math.min(MAX_TEAM_COLUMNS, Math.max(1, Math.trunc(teams)));
+  const w = Math.floor((BROWSER.w - (n - 1) * G) / n);
+  const panels: Record<string, Rect> = { ...deskPanels() };
+  for (let i = 0; i < n; i++) {
+    panels[`team${i + 1}`] = {
+      x: BROWSER.x + i * (w + G),
+      y: MAIN_Y,
+      w,
+      h: MAIN_H,
+    };
+  }
+  return { holes: deskHoles(cams), panels };
+}
+
 // --- scene 6, talk --------------------------------------------------------
 
 const TALK_CAM_W = 736;
@@ -462,6 +488,8 @@ export function sceneLayout(
       return duelScene(cams);
     case "browser":
       return browserScene(cams);
+    case "teams":
+      return teamsScene(cams, opts.teams ?? MAX_TEAM_COLUMNS);
     case "talk":
       return talkScene(cams);
     case "intro":
@@ -469,6 +497,16 @@ export function sceneLayout(
     case "end":
       return slateScene();
   }
+}
+
+/** How many seats (`p1`..`p<n>`) a scene reads: one per POV or hero hole,
+ * and four on the teams scene, which seats the quad's teams without a hole
+ * for any of them. */
+export function sceneSeatCount(scene: CastSceneId): number {
+  if (scene === "teams") return MAX_TEAM_COLUMNS;
+  return sceneLayout(scene).holes.filter(
+    (h) => h.role === "pov" || h.role === "hero",
+  ).length;
 }
 
 /** The line the guides mode prints over a hole, and the setup panel tabulates. */

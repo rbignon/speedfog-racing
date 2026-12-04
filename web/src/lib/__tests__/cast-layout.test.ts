@@ -4,6 +4,7 @@ import {
   sceneLayout,
   formatGeo,
   pierceableHoles,
+  sceneSeatCount,
   type Rect,
   type CastSceneId,
 } from "$lib/cast/layout";
@@ -14,6 +15,7 @@ const SCENES: CastSceneId[] = [
   "metro",
   "duel",
   "browser",
+  "teams",
   "talk",
   "intro",
   "pause",
@@ -320,5 +322,53 @@ describe("pierceableHoles", () => {
     const pierced = pierceableHoles(holes, [1, 2, 3]);
     expect(pierced.some((h) => h.id === "pov4")).toBe(false);
     expect(pierced.filter((h) => h.role === "pov")).toHaveLength(3);
+  });
+});
+
+describe("teams scene", () => {
+  const MAIN = { x: 16, y: 16, w: 1888, h: 736 };
+  const columns = (teams: number) =>
+    Object.entries(sceneLayout("teams", { teams }).panels)
+      .filter(([name]) => name.startsWith("team"))
+      .map(([, rect]) => rect);
+
+  it("splits the main area into one equal column per team", () => {
+    for (const n of [1, 2, 3, 4]) {
+      const cols = columns(n);
+      expect(cols).toHaveLength(n);
+      for (const c of cols) {
+        expect(c.x).toBeGreaterThanOrEqual(MAIN.x);
+        expect(c.y).toBe(MAIN.y);
+        expect(c.x + c.w).toBeLessThanOrEqual(MAIN.x + MAIN.w);
+        expect(c.h).toBe(MAIN.h);
+        expect(c.w).toBe(cols[0].w);
+      }
+      for (let i = 0; i < cols.length; i++) {
+        for (let j = i + 1; j < cols.length; j++) {
+          expect(overlaps(cols[i], cols[j])).toBe(false);
+        }
+      }
+    }
+  });
+
+  it("draws at most four columns", () => {
+    expect(columns(6)).toHaveLength(4);
+  });
+
+  it("keeps the full desk with its cam holes", () => {
+    const layout = sceneLayout("teams", { cams: 2, teams: 3 });
+    expect(layout.holes.map((h) => h.id)).toEqual(["cam1", "cam2"]);
+    expect(layout.panels.clock).toEqual(sceneLayout("metro").panels.clock);
+  });
+});
+
+describe("sceneSeatCount", () => {
+  it("seats four on quad, focus and teams, two on duel, none elsewhere", () => {
+    expect(sceneSeatCount("quad")).toBe(4);
+    expect(sceneSeatCount("focus")).toBe(4);
+    expect(sceneSeatCount("teams")).toBe(4);
+    expect(sceneSeatCount("duel")).toBe(2);
+    expect(sceneSeatCount("metro")).toBe(0);
+    expect(sceneSeatCount("browser")).toBe(0);
   });
 });

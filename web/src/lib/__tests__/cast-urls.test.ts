@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { buildCastUrl } from "$lib/cast/urls";
+import { buildCastUrl, buildTeamPovUrl } from "$lib/cast/urls";
 
 const base = {
   raceId: "r1",
@@ -166,5 +166,45 @@ describe("buildCastUrl", () => {
     });
     expect(url).toContain("p2=-");
     expect(url).not.toContain("p3");
+  });
+});
+
+describe("relay URLs", () => {
+  it("carries every seat on the teams scene", () => {
+    const url = new URL(buildCastUrl("https://x.tv", "teams", base));
+    expect(url.pathname).toBe("/overlay/cast/race/r1/teams");
+    expect([1, 2, 3, 4].map((n) => url.searchParams.get(`p${n}`))).toEqual(
+      base.slots,
+    );
+  });
+
+  it("builds a team POV URL with its seat, every seat and the delay", () => {
+    const url = new URL(
+      buildTeamPovUrl("https://x.tv", {
+        raceId: "r1",
+        seat: 3,
+        slots: ["team-a", "-", null, "team-d"],
+        delayS: 5,
+      }),
+    );
+    expect(url.pathname).toBe("/overlay/cast/race/r1/pov");
+    expect(url.searchParams.get("seat")).toBe("3");
+    expect(url.searchParams.get("p1")).toBe("team-a");
+    expect(url.searchParams.get("p2")).toBe("-");
+    expect(url.searchParams.has("p3")).toBe(false);
+    expect(url.searchParams.get("p4")).toBe("team-d");
+    expect(url.searchParams.get("delay")).toBe("5");
+  });
+
+  it("leaves a zero delay off the team POV URL", () => {
+    const url = new URL(
+      buildTeamPovUrl("https://x.tv", {
+        raceId: "r1",
+        seat: 1,
+        slots: [],
+        delayS: 0,
+      }),
+    );
+    expect(url.searchParams.has("delay")).toBe(false);
   });
 });
