@@ -36,17 +36,15 @@
   let overflowCount = $derived(
     Math.max(0, race.participant_count - race.participant_previews.length),
   );
-  // The relay and Elden Drift formats, named (and explained by the tooltip)
-  // as the race creation page's tiles do: classic shows no chip, speedrun and
-  // Set Seed ride RunModeChip.
-  let formatChip = $derived(
+  // The relay and Elden Drift formats, named as the race creation page's
+  // tiles do: classic shows no tag, speedrun and Set Seed ride RunModeChip.
+  let formatTag = $derived(
     race.relay_team_size
-      ? {
-          label: narrow ? "Relay" : `Relay - Teams of ${race.relay_team_size}`,
-          title: "Teams pass the baton",
-        }
+      ? narrow
+        ? "Relay"
+        : `Relay - Teams of ${race.relay_team_size}`
       : race.race_items
-        ? { label: "Elden Drift", title: "Boss kills give items" }
+        ? "Elden Drift"
         : null,
   );
   let winner = $derived(
@@ -155,10 +153,8 @@
       {#if narrow}
         <div class="race-meta narrow-line">
           <RunModeChip mode={race.mode} short />
-          {#if formatChip}
-            <span class="chip format-chip" title={formatChip.title}
-              >{formatChip.label}</span
-            >
+          {#if formatTag}
+            <span class="format-tag">{formatTag}</span>
           {/if}
           {#if race.pool_name}
             <span
@@ -166,9 +162,7 @@
             >
           {/if}
           {#if race.deathless}
-            <span class="deathless" title="Dying once eliminates you"
-              >Deathless</span
-            >
+            <span class="deathless">Deathless</span>
           {/if}
         </div>
         <div class="race-meta narrow-line">
@@ -276,15 +270,11 @@
               >
             {/if}
             {#if race.deathless}
-              <span class="deathless" title="Dying once eliminates you"
-                >Deathless</span
-              >
+              <span class="deathless">Deathless</span>
             {/if}
             <RunModeChip mode={race.mode} />
-            {#if formatChip}
-              <span class="chip format-chip" title={formatChip.title}
-                >{formatChip.label}</span
-              >
+            {#if formatTag}
+              <span class="format-tag">{formatTag}</span>
             {/if}
           </div>
           <span class="byline">
@@ -454,21 +444,22 @@
     min-width: 0;
   }
 
-  /* Same mono ember micro-label as the daily timetable's deathless tag */
-  .race-meta .deathless {
+  /* Mono micro-labels, as the daily timetable's deathless tag: deathless in
+   * ember, the relay or Elden Drift format in the text color */
+  .race-meta .deathless,
+  .race-meta .format-tag {
     font-size: 0.6rem;
     font-weight: 500;
     letter-spacing: 0.09em;
     text-transform: uppercase;
-    color: var(--color-danger);
-    cursor: default;
   }
 
-  /* Relay and Elden Drift: RunModeChip's size, in the neutral chip colors */
-  .format-chip {
-    padding: 0.1rem 0.4rem;
-    font-size: 0.62rem;
-    cursor: default;
+  .race-meta .deathless {
+    color: var(--color-danger);
+  }
+
+  .race-meta .format-tag {
+    color: var(--color-text);
   }
 
   /* Caster row */

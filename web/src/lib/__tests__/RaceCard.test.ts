@@ -212,31 +212,29 @@ describe("RaceCard ranked race chip", () => {
   });
 });
 
-describe("RaceCard format chip", () => {
-  function formatChip(
+describe("RaceCard format tag", () => {
+  function formatTag(
     race: Race,
     variant: "default" | "narrow" = "default",
   ): string | null {
     return (
       render(RaceCard, { race, variant })
-        .container.querySelector(".race-meta .format-chip")
+        .container.querySelector(".race-meta .format-tag")
         ?.textContent?.trim() ?? null
     );
   }
 
   it("marks relay races with their team size and Elden Drift races", () => {
-    expect(formatChip(raceWith({ relay_team_size: 3 }))).toBe(
+    expect(formatTag(raceWith({ relay_team_size: 3 }))).toBe(
       "Relay - Teams of 3",
     );
-    expect(formatChip(raceWith({ race_items: true }))).toBe("Elden Drift");
-    expect(formatChip(raceWith({ relay_team_size: null }))).toBeNull();
+    expect(formatTag(raceWith({ race_items: true }))).toBe("Elden Drift");
+    expect(formatTag(raceWith({ relay_team_size: null }))).toBeNull();
   });
 
   it("keeps the short label in the narrow variant", () => {
-    expect(formatChip(raceWith({ relay_team_size: 4 }), "narrow")).toBe(
-      "Relay",
-    );
-    expect(formatChip(raceWith({ race_items: true }), "narrow")).toBe(
+    expect(formatTag(raceWith({ relay_team_size: 4 }), "narrow")).toBe("Relay");
+    expect(formatTag(raceWith({ race_items: true }), "narrow")).toBe(
       "Elden Drift",
     );
   });
