@@ -262,6 +262,11 @@ fn waiting_view(
         .as_deref()
         .map(str::trim)
         .filter(|z| !z.is_empty());
+    let boss = info
+        .zone_boss
+        .as_deref()
+        .map(str::trim)
+        .filter(|b| !b.is_empty());
     let free = free_in == Some(0);
     let capped = me_entry.is_some_and(|m| m.zones >= info.cap);
     // At the cap, in the server's order of refusals for a take (no fresh
@@ -349,6 +354,8 @@ fn waiting_view(
             "The baton is with you".to_string()
         } else if info.holder_id.is_none() {
             "Nobody holds the baton".to_string()
+        } else if let Some(boss) = boss {
+            format!("{holder_name} is at {boss}")
         } else if let Some(zone) = zone {
             format!("{holder_name} is in {zone}")
         } else {
@@ -719,6 +726,31 @@ mod tests {
         i.zone_name = Some("  ".to_string());
         let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
         assert_eq!(wait_of(&v).3, "Hold F8 to take the baton.");
+    }
+
+    #[test]
+    fn a_waiting_runner_reads_the_boss_the_holder_is_at() {
+        let mut i = info("waiting", true, None);
+        i.zone_name = Some("Altus Plateau - Lux Ruins - Demi-Human Queen Gilika".to_string());
+        i.zone_boss = Some("Ralva the Great Red Bear".to_string());
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
+        assert_eq!(wait_of(&v).2, "Kahleeya is at Ralva the Great Red Bear");
+        // The free baton's prompt still names the place a taker restarts.
+        i.baton_free_in_s = Some(0);
+        let v = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"));
+        assert_eq!(
+            wait_of(&v).3,
+            "Hold F8 to take the baton at the entrance of \
+             Altus Plateau - Lux Ruins - Demi-Human Queen Gilika."
+        );
+    }
+
+    #[test]
+    fn a_blank_boss_falls_back_to_the_zone() {
+        let mut i = info("waiting", true, None);
+        i.zone_boss = Some("  ".to_string());
+        let v = build(&i, RelayRole::Waiting, "p1", None, Some("F8"));
+        assert_eq!(wait_of(&v).2, "Kahleeya is in Leyndell, Royal Capital");
     }
 
     #[test]

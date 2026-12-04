@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// backward-compatible addition worth signalling -> minor + 1; otherwise
 /// unchanged. Keep in sync with PROTOCOL_VERSION in
 /// server/speedfog_racing/websocket/schemas.py and docs/PROTOCOL.md.
-pub const PROTOCOL_VERSION: &str = "1.20";
+pub const PROTOCOL_VERSION: &str = "1.21";
 
 // =============================================================================
 // CLIENT -> SERVER MESSAGES
@@ -662,6 +662,10 @@ pub struct RelayInfo {
     pub holder_online: bool,
     #[serde(default)]
     pub zone_name: Option<String>,
+    /// The boss(es) fought in that zone when it is a boss node (1.21); `None`
+    /// for any other zone and from an older server.
+    #[serde(default)]
+    pub zone_boss: Option<String>,
     pub baton_free_in_s: Option<u32>,
     pub role: RelayRole,
     pub gates_locked: bool,
