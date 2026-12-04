@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/svelte";
+import { fireEvent, render, screen, within } from "@testing-library/svelte";
 import { describe, expect, it, vi } from "vitest";
 import Leaderboard from "$lib/components/Leaderboard.svelte";
 
@@ -388,6 +388,10 @@ describe("Leaderboard: relay team rows", () => {
     expect(dot.classList.contains("offline")).toBe(true);
     expect(dot.classList.contains("connected")).toBe(false);
     expect(container.textContent).not.toMatch(/offline/i);
+    // The line no longer says it: the team's dot names it for screen readers.
+    expect(
+      screen.getByRole("button", { name: /Mod disconnected.*Red Team/ }),
+    ).toBeTruthy();
   });
 
   it("baton free: an amber line and the team dot hidden in its place", () => {
@@ -469,6 +473,43 @@ describe("Leaderboard: relay team rows", () => {
     expect(dots[2].classList.contains("none")).toBe(true);
     expect(dots[3].classList.contains("none")).toBe(true);
     expect(screen.getByRole("img", { name: "Out: disqualified" })).toBeTruthy();
+  });
+
+  it("a disqualified team's other members read as out with the team", () => {
+    render(Leaderboard, {
+      props: props({
+        participants: [
+          withMembers([{ status: "disqualified" }, { status: "abandoned" }], {
+            status: "disqualified",
+          }),
+        ],
+      }),
+    });
+    expect(screen.getByRole("img", { name: "Out: disqualified" })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Out: team disqualified" }),
+    ).toBeTruthy();
+  });
+
+  it("screen readers hear a member's connection, not a hidden dot's", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        participants: [
+          withMembers([
+            {},
+            { online: false },
+            { participant_id: "m3", name: "Out", status: "abandoned" },
+          ]),
+        ],
+      }),
+    });
+    const list = within(
+      container.querySelector(".team-members") as HTMLElement,
+    );
+    expect(list.getAllByRole("img", { name: "Mod connected" })).toHaveLength(1);
+    expect(list.getAllByRole("img", { name: "Mod disconnected" })).toHaveLength(
+      1,
+    );
   });
 
   it("no member dot once the race is finished", () => {

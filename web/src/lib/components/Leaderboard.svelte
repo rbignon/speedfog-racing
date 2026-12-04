@@ -242,6 +242,10 @@
                         class:offline={!participant.mod_connected &&
                           !!participant.relay_holder}
                         class:no-holder={isPlaying && !participant.relay_holder}
+                        role="img"
+                        aria-label={participant.mod_connected
+                          ? "Mod connected"
+                          : "Mod disconnected"}
                         title={participant.mod_connected
                           ? "Mod connected"
                           : "Mod disconnected"}
@@ -414,6 +418,7 @@
                   {@const label = relayMemberLabel(
                     member,
                     participant.relay_holder_id,
+                    isDisqualified,
                   )}
                   {@const settled = state === "finished" || state === "out"}
                   <li class="team-member" class:holder={state === "playing"}>
@@ -421,15 +426,16 @@
                       <!-- The member's connection while they play, wait or
                            are ready; kept hidden for a member finished or out,
                            so the names stay aligned. -->
+                      {@const connection = member.online
+                        ? "Mod connected"
+                        : "Mod disconnected"}
                       <span
                         class="member-dot"
                         class:online={member.online}
                         class:none={settled}
-                        title={settled
-                          ? undefined
-                          : member.online
-                            ? "Mod connected"
-                            : "Mod disconnected"}
+                        role={settled ? undefined : "img"}
+                        aria-label={settled ? undefined : connection}
+                        title={settled ? undefined : connection}
                       ></span>
                     {/if}
                     {#if memberUsers[member.participant_id]}

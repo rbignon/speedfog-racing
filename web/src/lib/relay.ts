@@ -330,10 +330,13 @@ export function relayMemberState(
 }
 
 /** The tooltip and accessible name of a member's state icon. The connection
- * is not part of it: the dot before the name carries it. */
+ * is not part of it: the dot before the name carries it. When a team is
+ * disqualified the server puts its members still in as abandoned, so on a
+ * disqualified team an abandoned member reads as out with the team. */
 export function relayMemberLabel(
   member: RelayMember,
   holderId: string | null | undefined,
+  teamDisqualified = false,
 ): string {
   switch (relayMemberState(member, holderId)) {
     case "playing":
@@ -345,9 +348,8 @@ export function relayMemberLabel(
     case "finished":
       return "Finished";
     case "out":
-      return member.status === "disqualified"
-        ? "Out: disqualified"
-        : "Out: abandoned";
+      if (member.status === "disqualified") return "Out: disqualified";
+      return teamDisqualified ? "Out: team disqualified" : "Out: abandoned";
   }
 }
 

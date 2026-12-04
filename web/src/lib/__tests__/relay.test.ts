@@ -598,6 +598,17 @@ describe("relayMemberLabel", () => {
     );
   });
 
+  it("reads a teammate of a disqualified team as out with the team, not as an abandon", () => {
+    // The server puts the members still in as abandoned when it disqualifies
+    // their team: they did not abandon.
+    expect(relayMemberLabel(member({ status: "abandoned" }), "a", true)).toBe(
+      "Out: team disqualified",
+    );
+    expect(
+      relayMemberLabel(member({ status: "disqualified" }), "a", true),
+    ).toBe("Out: disqualified");
+  });
+
   it("reads the first runner as the holder before the start, the others as ready", () => {
     expect(relayMemberLabel(member({ status: "ready" }), "a")).toBe(
       "Holding the baton",
