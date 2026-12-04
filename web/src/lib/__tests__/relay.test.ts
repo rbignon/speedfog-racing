@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { RelayTeam } from "$lib/api";
+import type { RaceDetail, RelayTeam } from "$lib/api";
 import type { RelayMember, WsParticipant } from "$lib/websocket";
 import type { ZoneHistoryEntry } from "$lib/zone-history";
 import {
@@ -24,6 +24,8 @@ import {
   relaySharedZones,
   relayZoneRunners,
   relayRunnerRows,
+  relayRosterLines,
+  relaySeatCard,
   relayLastRunnerId,
   relaySeatKey,
   relaySeatRunnerId,
@@ -973,5 +975,130 @@ describe("relay seats", () => {
   it("keeps the last runner who played once nobody holds the baton", () => {
     expect(relaySeatRunnerId(row(null), "running", "p1")).toBe("p2");
     expect(relaySeatRunnerId(row(null), "finished", "p1")).toBe("p2");
+  });
+});
+
+describe("relayRosterLines", () => {
+  const roster = (over: Partial<WsParticipant> = {}, disqualified = false) =>
+    relayRosterLines(
+      teamRow({
+        relay_members: [
+          member({ participant_id: "a", name: "Kiofto", zones: 3 }),
+          member({ participant_id: "b", name: "Ugo", zones: 1, online: false }),
+        ],
+        ...over,
+      }),
+      disqualified,
+    );
+
+  it("marks the holder as playing and keeps the members' order", () => {
+    const lines = roster();
+    expect(lines.map((l) => [l.participantId, l.state])).toEqual([
+      ["a", "playing"],
+      ["b", "waiting"],
+    ]);
+    expect(lines[0].label).toBe("Holding the baton");
+    expect(lines[1]).toMatchObject({ name: "Ugo", zones: 1, online: false });
+  });
+
+  it("carries the row's cap on every line", () => {
+    expect(roster({ relay_cap: 7 }).map((l) => l.cap)).toEqual([7, 7]);
+    expect(roster({ relay_cap: null }).map((l) => l.cap)).toEqual([null, null]);
+  });
+
+  it("names a member put out with a disqualified team", () => {
+    const lines = roster(
+      {
+        status: "disqualified",
+        relay_holder_id: null,
+        relay_members: [member({ participant_id: "a", status: "abandoned" })],
+      },
+      true,
+    );
+    expect(lines[0]).toMatchObject({
+      state: "out",
+      label: "Out: team disqualified",
+    });
+  });
+
+  it("gives a solo row no roster", () => {
+    expect(roster({ relay_members: null })).toEqual([]);
+    expect(roster({ relay_members: undefined })).toEqual([]);
+  });
+});
+
+describe("relaySeatCard", () => {
+  const TEAM_ID = "abcdef12-0000-4000-8000-000000000000";
+  const race = {
+    relay_teams: [
+      { id: TEAM_ID, first_runner_id: "b" } as unknown as RelayTeam,
+    ],
+    participants: [
+      { id: "a", user: { twitch_avatar_url: "a.png" } },
+      { id: "b", user: { twitch_avatar_url: "b.png" } },
+    ] as unknown as RaceDetail["participants"],
+  };
+  const row = (over: Partial<WsParticipant> = {}) =>
+    teamRow({
+      twitch_username: "team-abcdef12",
+      relay_members: [
+        member({ participant_id: "a", name: "Kiofto" }),
+        member({ participant_id: "b", name: "Ugo" }),
+      ],
+      ...over,
+    });
+
+  it("shows the holder: their name, their avatar and the roster", () => {
+    const card = relaySeatCard(row(), race, "running")!;
+    expect(card).toMatchObject({
+      runnerId: "a",
+      runnerName: "Kiofto",
+      avatarUrl: "a.png",
+    });
+    expect(card.roster.map((l) => l.participantId)).toEqual(["a", "b"]);
+  });
+
+  it("shows the team's first runner before the start", () => {
+    const card = relaySeatCard(
+      row({ status: "registered", relay_holder_id: null }),
+      race,
+      "setup",
+    )!;
+    expect(card).toMatchObject({
+      runnerId: "b",
+      runnerName: "Ugo",
+      avatarUrl: "b.png",
+    });
+  });
+
+  it("has no avatar for a member the REST race does not list yet", () => {
+    const card = relaySeatCard(
+      row({
+        relay_holder_id: "c",
+        relay_members: [member({ participant_id: "c", name: "Late" })],
+      }),
+      race,
+      "running",
+    )!;
+    expect(card).toMatchObject({ runnerName: "Late", avatarUrl: null });
+  });
+
+  it("puts the roster of a disqualified team out with it", () => {
+    const card = relaySeatCard(
+      row({
+        status: "disqualified",
+        relay_holder_id: null,
+        relay_members: [member({ participant_id: "a", status: "abandoned" })],
+      }),
+      race,
+      "running",
+    )!;
+    expect(card.roster[0].label).toBe("Out: team disqualified");
+  });
+
+  it("is null on a solo row", () => {
+    expect(
+      relaySeatCard(row({ relay_members: null }), race, "running"),
+    ).toBeNull();
   });
 });

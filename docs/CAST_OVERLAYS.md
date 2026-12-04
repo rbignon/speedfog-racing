@@ -971,6 +971,34 @@ and a team's POV hole shows the member who plays for it now. A relay race
 cannot join an event (`admin_attach_race_to_event` refuses it), so none of
 this meets a stage: no stage-keyed URL and no match file on a relay race.
 
+### The race scenes on a relay race
+
+The quad, focus and duel scenes seat teams and draw each seated team's card
+as the team's (`relaySeatCard` in `web/src/lib/relay.ts`, read off the seated
+rows and the REST race only, never the whole field): the team name in its
+color (no name template, no badge), the avatar of the member its POV shows
+(the same `relaySeatRunnerId` as the POV page), and the roster, one line per
+member with their state icon (`RelayStateIcon`: torch for the holder,
+hourglass waiting, check ready, checkered flag finished, no-entry out),
+their name and their zones over the team's quota (`relayRosterLines`). The
+holder's line is bold, its torch in the team color. The rank, depth, gap,
+deaths, IGT and zone are the team's, as on the leaderboard.
+
+- **Quad**: the four stats fold into a 2x2 grid (a small label above each
+  value) so six members fit under them; no separate holder line, the
+  roster's torch line names the holder.
+- **Focus**: the hero card adds a holder line (torch, name) above the zone,
+  and the holder's weapons (the team row's); the roster replaces the splits,
+  which a team's run would mix between runners. The small POVs' nameplates
+  read the team, then a torch and the holder's name.
+- **Duel**: the card tightens to fit its height: team name, holder line and
+  zone in the head, the weapons on one line, the roster in two columns
+  (three from five members), deaths and IGT at the bottom.
+
+The avatars and each team's first runner come from the REST race, read again
+when the teams change (`castRace`), so a member who joins after the scene
+loaded gets their avatar a moment later.
+
 ### The team POV page
 
 A runner's POV source loads Twitch's player for one channel; a team's must
@@ -990,11 +1018,12 @@ The seat's team is the one the plates seat there (`resolveSlots` over the same
   played, read from the team's history (`relayLastRunnerId`), so the hole
   never goes blank between holders.
 
-A member's Twitch login comes from the REST race, read again when the teams
-change in setup (the race page's `needsRaceRefetch` rule), and whenever the
-member to show is not in it yet; until then the channel already up stays
-(`nextPovLogin` in `web/src/lib/cast/pov.ts`). A seat with no team shows a
-black page.
+A member's Twitch login comes from the REST race (`castRace` in
+`web/src/lib/cast/race.svelte.ts`, which every relay scene uses: read again
+when the teams change, the race page's `needsRaceRefetch` rule), asked for
+again whenever the member to show is not in it yet; until then the channel
+already up stays (`nextPovLogin` in `web/src/lib/cast/pov.ts`). A seat with
+no team shows a black page.
 
 The page embeds the player with Twitch's embed API
 (`https://player.twitch.tv/js/embed/v1.js`, `Twitch.Player`, loaded by

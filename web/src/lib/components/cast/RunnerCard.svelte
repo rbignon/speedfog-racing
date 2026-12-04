@@ -6,6 +6,8 @@
   import { rewards } from "$lib/stores/rewards.svelte";
   import { formatGap } from "$lib/gap";
   import SkullIcon from "$lib/components/SkullIcon.svelte";
+  import RelayStateIcon from "$lib/components/RelayStateIcon.svelte";
+  import type { RelayRosterLine } from "$lib/relay";
 
   interface SplitRow {
     zone: string;
@@ -53,6 +55,15 @@
      * legibly. No upgrade level on purpose: competitive modes play at max
      * upgrade, so it would be noise. */
     weapons?: string;
+    /** A relay team's roster (`relaySeatCard`): non-empty, the card is the
+     * team's: the team name in its color (no name template, no badge), one
+     * line per member with their state and quota, and no splits (a team's
+     * run mixes runners). The quad cards fold their four stats into a 2x2
+     * grid to make room for six members. */
+    roster?: RelayRosterLine[];
+    /** The member the team's POV shows, named on the tall variant's holder
+     * line; the quad cards name them by the roster's torch line alone. */
+    holderName?: string | null;
   }
 
   let {
@@ -68,7 +79,11 @@
     zoneTiers = null,
     splits = [],
     weapons = "",
+    roster = [],
+    holderName = null,
   }: Props = $props();
+
+  let isTeam = $derived(roster.length > 0);
 
   let color = $derived(
     PLAYER_COLORS[participant.color_index % PLAYER_COLORS.length],
@@ -167,6 +182,7 @@
   class:mirror={variant === "mirror"}
   class:tall={variant === "tall"}
   class:lead={leader && ranked}
+  class:team={isTeam}
   style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px; --c: {color};"
 >
   <div class="chead">
@@ -177,14 +193,21 @@
       <div class="cav placeholder"></div>
     {/if}
   </div>
-  <span class="cname" style={nameStyleFor(participant)}
-    ><span class="cname-text">{displayName(participant)}</span>{#if badge}<img
+  <span class="cname" style={isTeam ? "" : nameStyleFor(participant)}
+    ><span class="cname-text">{displayName(participant)}</span
+    >{#if badge && !isTeam}<img
         src="/badges/{badge.icon_filename}"
         alt={badge.name}
         title={badge.name}
         class="card-badge"
       />{/if}</span
   >
+  {#if isTeam && holderName && variant === "tall"}
+    <span class="chold"
+      ><RelayStateIcon state="playing" label="Holding the baton" size={20} />
+      <span class="chold-name">{holderName}</span></span
+    >
+  {/if}
   <!-- Every finisher stands in the final boss's zone: once the run is over,
        the line says so instead, the one place on the card that does. -->
   <span class="czone" class:finished={participant.status === "finished"}
@@ -234,7 +257,19 @@
       >
     </div>
   </div>
-  {#if variant === "tall"}
+  {#if isTeam}
+    <div class="roster">
+      {#each roster as line (line.participantId)}
+        <div class="rl" class:hold={line.state === "playing"}>
+          <RelayStateIcon state={line.state} label={line.label} size={15} />
+          <span class="rl-name">{line.name}</span>
+          <span class="rl-zones"
+            ><b>{line.zones}</b>{#if line.cap != null}/{line.cap}{/if}</span
+          >
+        </div>
+      {/each}
+    </div>
+  {:else if variant === "tall"}
     <div class="splits">
       <span class="sp-t">Splits</span>
       {#each splits as s, i (i)}
@@ -486,6 +521,116 @@
     -webkit-line-clamp: 2;
     line-clamp: 2;
     overflow: hidden;
+  }
+
+  /* A relay team (see "Relay races" in docs/CAST_OVERLAYS.md). */
+  .rcard.team .cname {
+    color: var(--c);
+  }
+
+  .chold {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    font-family: var(--font-display);
+    font-size: 24px;
+    font-weight: 600;
+    white-space: nowrap;
+    color: var(--c);
+  }
+
+  .chold-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color-text);
+  }
+
+  /* The quad cards' four stats as a 2x2 grid, a small label above each value,
+   * for the roster's room. */
+  .rcard.team:not(.tall) .crows {
+    flex: none;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 14px;
+    row-gap: 4px;
+  }
+
+  .rcard.team:not(.tall) .crow {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    padding-top: 5px;
+  }
+
+  .rcard.team.mirror .crow {
+    align-items: flex-end;
+  }
+
+  .rcard.team:not(.tall) .ck {
+    font-size: 16px;
+  }
+
+  .rcard.team:not(.tall) .cv {
+    font-size: 23px;
+  }
+
+  .roster {
+    flex: none;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin-top: 8px;
+    padding-top: 8px;
+    border-top: 1px solid var(--color-border);
+  }
+
+  .rl {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    height: 22px;
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+  }
+
+  .rl-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rl-zones {
+    font-family: var(--font-mono);
+    font-size: 15px;
+    color: var(--color-text-disabled);
+  }
+
+  .rl-zones b {
+    font-weight: 600;
+    color: var(--color-text-secondary);
+  }
+
+  .rl.hold {
+    font-weight: 600;
+    color: var(--color-text);
+  }
+
+  .rl.hold :global(svg) {
+    color: var(--c);
+  }
+
+  .rl.hold .rl-zones b {
+    color: var(--color-text);
+  }
+
+  .rcard.mirror .rl {
+    flex-direction: row-reverse;
+    text-align: right;
   }
 
   .rcard.mirror .chead {

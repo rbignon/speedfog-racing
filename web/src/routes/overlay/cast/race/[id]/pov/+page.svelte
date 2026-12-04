@@ -8,17 +8,12 @@
   // docs/CAST_OVERLAYS.md.
   import { untrack } from "svelte";
   import { page } from "$app/state";
-  import { fetchRace, type RaceDetail } from "$lib/api";
   import { raceStore } from "$lib/stores/race.svelte";
   import { resolveSlots } from "$lib/cast/params";
   import { nextPovLogin, parseSeat } from "$lib/cast/pov";
+  import { castRace } from "$lib/cast/race.svelte";
   import { loadTwitchEmbed, type TwitchPlayer } from "$lib/cast/twitch-embed";
-  import {
-    coalesced,
-    needsRaceRefetch,
-    relaySeatKey,
-    relaySeatRunnerId,
-  } from "$lib/relay";
+  import { relaySeatKey, relaySeatRunnerId } from "$lib/relay";
 
   let { data } = $props();
 
@@ -27,17 +22,10 @@
 
   const seat = parseSeat(page.url);
 
-  // The REST race: the members' Twitch logins and each team's first runner.
-  // Read again when the teams change (in setup), as the race page does.
-  let race = $state<RaceDetail>(untrack(() => data.race));
-  const refetch = coalesced(async () => {
-    try {
-      const fresh = await fetchRace(race.id);
-      if (fresh.id === race.id) race = fresh;
-    } catch (e) {
-      console.error("Failed to refresh the race:", e);
-    }
-  }, 250);
+  // The REST race: the members' Twitch logins and each team's first runner,
+  // read again when the teams change.
+  const rest = castRace(() => data.race);
+  let race = $derived(rest.current);
 
   let raceStatus = $derived(raceStore.race?.status ?? race.status);
   let team = $derived(
@@ -59,20 +47,6 @@
     new Map(race.participants.map((p) => [p.id, p.user.twitch_username])),
   );
 
-  $effect(() => {
-    const rows = raceStore.participants;
-    const need = untrack(() =>
-      needsRaceRefetch({
-        isRelay: true,
-        raceStatus,
-        loaded: raceStore.race !== null,
-        rows,
-        restIds: race.participants.map((p) => p.id),
-      }),
-    );
-    if (need) refetch.request();
-  });
-
   // The channel shown. A runner the page cannot name yet keeps the channel up
   // and asks for the race again.
   let login = $state<string | null>(null);
@@ -82,7 +56,7 @@
       return;
     }
     const id = runnerId;
-    if (id && !logins.has(id)) untrack(() => refetch.request());
+    if (id && !logins.has(id)) untrack(() => rest.request());
     login = nextPovLogin(
       untrack(() => login),
       id,
@@ -140,8 +114,6 @@
         setTimeout(() => (retry += 1), EMBED_RETRY_MS);
       });
   });
-
-  $effect(() => () => refetch.cancel());
 </script>
 
 <div class="pov">

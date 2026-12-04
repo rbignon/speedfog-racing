@@ -4,6 +4,8 @@
   import { sceneStatus } from "$lib/cast/scene-status.svelte";
   import { sceneLayout } from "$lib/cast/layout";
   import { resolveSlots } from "$lib/cast/params";
+  import { castRace } from "$lib/cast/race.svelte";
+  import { relaySeatCard } from "$lib/relay";
   import { parseDagGraph } from "$lib/dag";
   import { buildCastSplits } from "$lib/cast/splits";
   import { formatCombo } from "$lib/weapons";
@@ -40,9 +42,22 @@
     delayMs: params.delayMs,
   }));
   let raceStatus = $derived(shownStatus.current);
+  // The REST race, read again on a relay race when its teams change: the
+  // avatars, and each team's first runner.
+  const rest = castRace(() => data.race);
   let avatars = $derived(
     new Map(
-      data.race.participants.map((p) => [p.id, p.user.twitch_avatar_url]),
+      rest.current.participants.map((p) => [p.id, p.user.twitch_avatar_url]),
+    ),
+  );
+  // A seated relay team's card data (`relaySeatCard`), by row id: read off
+  // the seated rows alone, never the whole field.
+  let teamCards = $derived(
+    new Map(
+      seated.flatMap((p) => {
+        const card = p ? relaySeatCard(p, rest.current, raceStatus) : null;
+        return card ? [[p!.id, card] as const] : [];
+      }),
     ),
   );
   let totalLayers = $derived(
@@ -115,13 +130,20 @@
       {slot}
       nameplate={hole.role !== "hero"}
       guides={params.guides}
+      holderName={participant
+        ? teamCards.get(participant.id)?.runnerName
+        : null}
     />
   {/each}
   {#if heroParticipant}
     <RunnerCard
       participant={heroParticipant}
       rank={ranks.get(heroParticipant.id) ?? heroSlot}
-      avatarUrl={avatars.get(heroParticipant.id) ?? null}
+      avatarUrl={teamCards.get(heroParticipant.id)?.avatarUrl ??
+        avatars.get(heroParticipant.id) ??
+        null}
+      roster={teamCards.get(heroParticipant.id)?.roster}
+      holderName={teamCards.get(heroParticipant.id)?.runnerName}
       {totalLayers}
       {zoneNames}
       {zoneTiers}

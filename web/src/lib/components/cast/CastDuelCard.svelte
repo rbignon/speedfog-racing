@@ -5,6 +5,8 @@
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import { rewards } from "$lib/stores/rewards.svelte";
   import SkullIcon from "$lib/components/SkullIcon.svelte";
+  import RelayStateIcon from "$lib/components/RelayStateIcon.svelte";
+  import type { RelayRosterLine } from "$lib/relay";
 
   interface Props {
     participant: WsParticipant;
@@ -29,6 +31,13 @@
      * loading, or nothing observed yet). No upgrade level on purpose:
      * competitive modes play at max upgrade, so it would be noise. */
     weapons?: string;
+    /** A relay team's roster (`relaySeatCard`): non-empty, the card is the
+     * team's, tightened to fit its 196px: the team name in its color (no
+     * name template, no badge), the holder line, the zone, the weapons on
+     * one line and the roster in two columns (three from five members). */
+    roster?: RelayRosterLine[];
+    /** The member the team's POV shows, named on the holder line. */
+    holderName?: string | null;
   }
 
   let {
@@ -41,7 +50,11 @@
     raceStatus,
     zoneNames = null,
     weapons = "",
+    roster = [],
+    holderName = null,
   }: Props = $props();
+
+  let isTeam = $derived(roster.length > 0);
 
   let color = $derived(
     PLAYER_COLORS[participant.color_index % PLAYER_COLORS.length],
@@ -131,6 +144,7 @@
   class="dcard"
   class:mirror={mirrored}
   class:lead={leader && ranked}
+  class:team={isTeam}
   style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px; --c: {color};"
 >
   <div class="dhead">
@@ -140,14 +154,23 @@
       <div class="dav placeholder"></div>
     {/if}
     <div class="dwho">
-      <span class="dname" style={nameStyleFor(participant)}
-        >{displayName(participant)}{#if badge}<img
+      <span class="dname" style={isTeam ? "" : nameStyleFor(participant)}
+        >{displayName(participant)}{#if badge && !isTeam}<img
             src="/badges/{badge.icon_filename}"
             alt={badge.name}
             title={badge.name}
             class="dbadge"
           />{/if}</span
       >
+      {#if isTeam && holderName}
+        <span class="dhold"
+          ><RelayStateIcon
+            state="playing"
+            label="Holding the baton"
+            size={16}
+          /><span class="dhold-name">{holderName}</span></span
+        >
+      {/if}
       <span
         class="dzone"
         class:out={isOutOfRace(participant.status)}
@@ -158,6 +181,19 @@
   </div>
   {#if weapons}
     <span class="dweap">{weapons}</span>
+  {/if}
+  {#if isTeam}
+    <div class="droster" class:wide={roster.length > 4}>
+      {#each roster as line (line.participantId)}
+        <div class="drl" class:hold={line.state === "playing"}>
+          <RelayStateIcon state={line.state} label={line.label} size={14} />
+          <span class="drl-name">{line.name}</span>
+          <span class="drl-zones"
+            ><b>{line.zones}</b>{#if line.cap != null}/{line.cap}{/if}</span
+          >
+        </div>
+      {/each}
+    </div>
   {/if}
   <!-- Depth lives in the versus block beside the card, each side's in the
        column next to its own runner: the card keeps what only it shows. -->
@@ -358,5 +394,121 @@
 
   .dcard.mirror .dstat {
     flex-direction: row-reverse;
+  }
+
+  /* A relay team (see "Relay races" in docs/CAST_OVERLAYS.md): the head,
+   * the weapons and the roster stack from the top, the stats stay at the
+   * bottom. */
+  .dcard.team {
+    justify-content: flex-start;
+    padding: 12px 16px;
+  }
+
+  .dcard.team .dav {
+    width: 66px;
+    height: 66px;
+  }
+
+  .dcard.team .dname {
+    font-size: 28px;
+    color: var(--c);
+  }
+
+  .dcard.team .dzone {
+    margin-top: 0;
+    font-size: 18px;
+  }
+
+  .dcard.team .dweap {
+    margin-top: 6px;
+    font-size: 16px;
+  }
+
+  .dcard.team .dstats {
+    margin-top: auto;
+    padding-top: 6px;
+  }
+
+  .dhold {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--font-display);
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.1;
+    white-space: nowrap;
+    color: var(--c);
+  }
+
+  .dhold-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--color-text);
+  }
+
+  .dcard.mirror .dhold {
+    flex-direction: row-reverse;
+  }
+
+  .droster {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    column-gap: 22px;
+    margin-top: 4px;
+  }
+
+  .droster.wide {
+    grid-template-columns: 1fr 1fr 1fr;
+    column-gap: 14px;
+  }
+
+  .drl {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 19px;
+    font-family: var(--font-display);
+    font-size: 17px;
+    font-weight: 500;
+    white-space: nowrap;
+    color: var(--color-text-secondary);
+  }
+
+  .drl-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .drl-zones {
+    font-family: var(--font-mono);
+    font-size: 14px;
+    color: var(--color-text-disabled);
+  }
+
+  .drl-zones b {
+    font-weight: 600;
+    color: var(--color-text-secondary);
+  }
+
+  .drl.hold {
+    font-weight: 600;
+    color: var(--color-text);
+  }
+
+  .drl.hold :global(svg) {
+    color: var(--c);
+  }
+
+  .drl.hold .drl-zones b {
+    color: var(--color-text);
+  }
+
+  .dcard.mirror .drl {
+    flex-direction: row-reverse;
+    text-align: right;
   }
 </style>

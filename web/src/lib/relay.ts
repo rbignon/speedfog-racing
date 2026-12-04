@@ -2,7 +2,7 @@
  * Relay races: teams of runners share one run, one playing at a time.
  */
 
-import type { RelayTeam } from "$lib/api";
+import type { RaceDetail, RelayTeam } from "$lib/api";
 import type { RelayMember, WsParticipant } from "$lib/websocket";
 import type { ZoneHistoryEntry } from "$lib/zone-history";
 
@@ -351,6 +351,72 @@ export function relayMemberLabel(
       if (member.status === "disqualified") return "Out: disqualified";
       return teamDisqualified ? "Out: team disqualified" : "Out: abandoned";
   }
+}
+
+/** One member line of a team's roster on a cast card. */
+export interface RelayRosterLine {
+  participantId: string;
+  name: string;
+  state: RelayMemberState;
+  /** The state icon's accessible name (`relayMemberLabel`). */
+  label: string;
+  zones: number;
+  /** The team's quota per runner (`relay_cap`); null when the race has none. */
+  cap: number | null;
+  online: boolean;
+}
+
+/** A team row's roster as the cast cards draw it, members in the row's
+ * order; none for a solo row. */
+export function relayRosterLines(
+  row: Pick<WsParticipant, "relay_members" | "relay_holder_id" | "relay_cap">,
+  teamDisqualified: boolean,
+): RelayRosterLine[] {
+  return (row.relay_members ?? []).map((member) => ({
+    participantId: member.participant_id,
+    name: member.name,
+    state: relayMemberState(member, row.relay_holder_id),
+    label: relayMemberLabel(member, row.relay_holder_id, teamDisqualified),
+    zones: member.zones,
+    cap: row.relay_cap ?? null,
+    online: member.online,
+  }));
+}
+
+/** What a cast card shows of a seated team: the member its POV shows
+ * (`relaySeatRunnerId`), named from the row and pictured from the REST race,
+ * and its roster. */
+export interface RelaySeatCard {
+  runnerId: string | null;
+  runnerName: string | null;
+  /** Null for a member the REST race does not list yet, until it is read
+   * again. */
+  avatarUrl: string | null;
+  roster: RelayRosterLine[];
+}
+
+/** A seated team row's card data; null on a solo row. Reads only this row's
+ * members and the REST race, never the whole field. */
+export function relaySeatCard(
+  row: WsParticipant,
+  race: Pick<RaceDetail, "relay_teams" | "participants">,
+  raceStatus: string,
+): RelaySeatCard | null {
+  if (!row.relay_members) return null;
+  const firstRunnerId =
+    race.relay_teams.find((t) => relaySeatKey(t.id) === row.twitch_username)
+      ?.first_runner_id ?? null;
+  const runnerId = relaySeatRunnerId(row, raceStatus, firstRunnerId);
+  return {
+    runnerId,
+    runnerName:
+      row.relay_members.find((m) => m.participant_id === runnerId)?.name ??
+      null,
+    avatarUrl:
+      race.participants.find((p) => p.id === runnerId)?.user
+        .twitch_avatar_url ?? null,
+    roster: relayRosterLines(row, row.status === "disqualified"),
+  };
 }
 
 /** The rules line of a relay race: zones in the seed, team size, and the cap

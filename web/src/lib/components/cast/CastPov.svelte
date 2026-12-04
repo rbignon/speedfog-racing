@@ -3,6 +3,7 @@
   import type { WsParticipant } from "$lib/websocket";
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import { rewards } from "$lib/stores/rewards.svelte";
+  import RelayStateIcon from "$lib/components/RelayStateIcon.svelte";
 
   interface Props {
     rect: Rect;
@@ -20,9 +21,20 @@
      * source to it. Off air only: live, the slot number would sit beside
      * the runner's rank, a second number per runner. */
     guides?: boolean;
+    /** On a relay team's hole, the member its POV shows (`relaySeatCard`):
+     * the nameplate names them after the team, behind a torch in the team
+     * color. */
+    holderName?: string | null;
   }
 
-  let { rect, participant, slot, nameplate, guides = false }: Props = $props();
+  let {
+    rect,
+    participant,
+    slot,
+    nameplate,
+    guides = false,
+    holderName = null,
+  }: Props = $props();
 
   let lineColor = $derived(
     participant
@@ -77,7 +89,13 @@
     <span class="np">
       <span class="npn" style={nameStyleFor(participant)}
         >{displayName(participant)}</span
-      >
+      >{#if holderName}<span class="nph"
+          ><RelayStateIcon
+            state="playing"
+            label="Holding the baton"
+            size={16}
+          /><span class="nph-name">{holderName}</span></span
+        >{/if}
     </span>
   {/if}
 </div>
@@ -121,6 +139,21 @@
      * it must never depend on that support. */
     background: rgba(15, 25, 35, 0.86);
     background: color-mix(in srgb, var(--color-bg) 86%, transparent);
+  }
+
+  .nph {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    margin-left: 10px;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 22px;
+    color: var(--c);
+  }
+
+  .nph-name {
+    color: var(--color-text-secondary);
   }
 
   .npn {
