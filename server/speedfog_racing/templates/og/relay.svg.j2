@@ -1,0 +1,43 @@
+{% extends "og/_base.svg.j2" %}
+{# A relay race: one row per team (rank and time once finished), the race name
+   raised above them. #}
+{% block route_ride %}
+  {% if status == "setup" %}
+    <line x1="86" y1="127" x2="1114" y2="127" stroke="{{ accent_color }}" stroke-width="4" stroke-dasharray="20 14"/>
+  {% else %}
+    {{ super() }}
+  {% endif %}
+{% endblock %}
+{% block badge %}
+  <text x="1140" y="99" text-anchor="end" font-family="Spline Sans Mono" font-size="24" font-weight="500" letter-spacing="2.2" fill="{{ accent_color }}">RELAY, {{ status_label.upper() }}</text>
+{% endblock %}
+{% block body %}
+  {% if status == "running" %}
+    <circle cx="80" cy="220" r="14" fill="{{ accent_color }}"/>
+    <circle cx="80" cy="220" r="22" fill="{{ accent_color }}" fill-opacity="0.2"/>
+  {% endif %}
+  <text x="{{ 118 if status == 'running' else 60 }}" y="238" font-family="Barlow Condensed" font-size="76" font-weight="600" letter-spacing="2.3" fill="#e8e6e1">{{ race_name.upper() }}</text>
+  {% for r in rows %}
+    {% set y = 300 + loop.index0 * 58 %}
+    {% if r.rank %}
+      <text x="60" y="{{ y + 32 }}" font-family="Spline Sans Mono" font-size="24" font-weight="600" fill="{{ '#c8a44e' if r.rank == '1st' else '#96a0ad' }}">{{ r.rank }}</text>
+    {% endif %}
+    <rect x="{{ name_x - 22 }}" y="{{ y + 8 }}" width="8" height="32" rx="2" fill="{{ r.color }}"/>
+    <text x="{{ name_x }}" y="{{ y + 36 }}" font-family="Barlow Condensed" font-size="{{ r.name_size }}" font-weight="600" fill="#e8e6e1">{{ r.name }}</text>
+    {% for p in r.members %}
+      <image x="{{ 640 + loop.index0 * 34 }}" y="{{ y + 3 }}" width="44" height="44" clip-path="url(#avatar-clip)" href="{{ p.avatar_b64 }}"/>
+      <circle cx="{{ 640 + loop.index0 * 34 + 22 }}" cy="{{ y + 25 }}" r="22" fill="none" stroke="#0f1923" stroke-width="4"/>
+    {% endfor %}
+    {% if r.time %}
+      <text x="1140" y="{{ y + 34 }}" text-anchor="end" font-family="Spline Sans Mono" font-size="26" fill="{{ '#e8e6e1' if r.rank == '1st' else '#96a0ad' }}">{{ r.time }}</text>
+    {% endif %}
+  {% else %}
+    <text x="60" y="340" font-family="Public Sans" font-size="30" fill="#96a0ad">No teams yet</text>
+  {% endfor %}
+  {% if overflow_teams %}
+    <text x="60" y="{{ 300 + rows|length * 58 + 30 }}" font-family="Spline Sans Mono" font-size="22" fill="#96a0ad">+{{ overflow_teams }} more team{{ "s" if overflow_teams != 1 }}</text>
+  {% endif %}
+{% endblock %}
+{% block meta_right %}
+  <text x="1140" y="570" text-anchor="end" font-family="Spline Sans Mono" font-size="26" fill="#96a0ad">by <tspan fill="#e8e6e1">{{ organizer_name }}</tspan>{% if scheduled_label %}, <tspan fill="#c8a44e">{{ scheduled_label }}</tspan>{% endif %}</text>
+{% endblock %}

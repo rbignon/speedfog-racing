@@ -27,12 +27,12 @@ from speedfog_racing.services.avatar_cache import AvatarCache
 from speedfog_racing.services.daily_seed_loop import daily_date_for
 from speedfog_racing.services.event_service import announce_date, count_finished_before, load_event
 from speedfog_racing.services.og_image import (
-    STATUS_LABEL,
     SpeedrunBoardCard,
     SpeedrunSeedCard,
     event_og_description,
     format_daily_date,
     format_pool,
+    race_og_description,
     render_daily_og,
     render_event_og,
     render_race_og,
@@ -254,16 +254,9 @@ async def og_race_meta(race_id: UUID, db: AsyncSession = Depends(get_db)) -> Res
             og_image=base + "/og-image.png",
         )
     else:
-        title = f"{race.name} - SpeedFog Racing"
-        status_label = STATUS_LABEL[race.status]
-        description = (
-            f"{status_label} race, {len(race.participants)} player(s), "
-            f"{format_pool(race)}, hosted by "
-            f"{race.organizer.twitch_display_name or race.organizer.twitch_username}"
-        )
         html = _render_html(
-            title=title,
-            description=description,
+            title=f"{race.name} - SpeedFog Racing",
+            description=race_og_description(race),
             og_url=f"{base}/race/{race.id}",
             og_image=f"{base}/api/og/race/{race.id}.png",
         )

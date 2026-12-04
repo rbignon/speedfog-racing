@@ -68,6 +68,9 @@ def _race(
         seed=seed,
         scheduled_at=scheduled_at,
         max_participants=max_participants,
+        is_relay=False,
+        relay_team_size=None,
+        relay_teams=[],
     )
 
 

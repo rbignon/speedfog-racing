@@ -20,7 +20,16 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import resvg_py
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from speedfog_racing.models import Event, ParticipantStatus, Race, RaceStatus, User
+from speedfog_racing.discord import _format_igt
+from speedfog_racing.models import (
+    Event,
+    Participant,
+    ParticipantStatus,
+    Race,
+    RaceStatus,
+    RelayTeam,
+    User,
+)
 from speedfog_racing.schemas import EVENT_PHASES, EventConfig, as_aware_utc
 from speedfog_racing.services.event_service import (
     JOINABLE_PHASES,
@@ -39,6 +48,7 @@ from speedfog_racing.services.event_service import (
     slot_label,
 )
 from speedfog_racing.services.pool_service import format_pool_display_name
+from speedfog_racing.services.relay import RELAY_TEAM_SIZE_MAX
 from speedfog_racing.services.speedrun_service import CountedRun, SpeedrunSub
 
 logger = logging.getLogger(__name__)
@@ -53,6 +63,7 @@ _env = Environment(
 
 _TEMPLATE_BY_KIND = {
     "setup": "og/setup.svg.j2",
+    "relay": "og/relay.svg.j2",
     "running": "og/running.svg.j2",
     "finished": "og/finished.svg.j2",
     "daily": "og/daily.svg.j2",
@@ -67,7 +78,7 @@ _TEMPLATE_BY_KIND = {
 
 # Folded into cache filenames so a visual redesign of the templates, or a change
 # in how they are rasterized, stops serving stale PNGs. Bump on every refresh.
-_TEMPLATE_VERSION = 6
+_TEMPLATE_VERSION = 7
 
 _FONT_DIR = Path(__file__).resolve().parent.parent / "static" / "fonts"
 
@@ -83,7 +94,8 @@ def rasterize_svg(svg: str) -> bytes:
     """Rasterize an SVG string to PNG bytes at the SVG's intrinsic size.
 
     System fonts stay enabled as a fallback for glyphs outside our latin
-    subsets (e.g. non-latin Twitch display names).
+    subsets (e.g. non-latin Twitch display names, emoji in race names): the
+    host needs the emoji and CJK font packages (deploy/README.md).
     """
     return bytes(resvg_py.svg_to_bytes(svg_string=svg, font_dirs=[str(_FONT_DIR)]))
 
@@ -267,6 +279,21 @@ async def build_context(race: Race, *, avatar_lookup: AvatarLookup) -> dict[str,
 
 
 def _cache_key(race: Race) -> str:
+    # A relay card shows the teams: their names, colors and members, and once
+    # finished their results. A live team's IGT (or a team turning ready) is
+    # left out, as the card does not show it: it moves every second.
+    finished = race.status == RaceStatus.FINISHED
+    teams = (
+        "|teams="
+        + ";".join(
+            f"{t.id}:{t.name}:{t.color_index}:"
+            + (f"{t.status.value}:{t.igt_ms}:" if finished else "")
+            + ",".join(str(p.user_id) for p in members)
+            for t, members in relay_card_teams(race)
+        )
+        if race.is_relay
+        else ""
+    )
     if race.status == RaceStatus.FINISHED:
         finishers = sorted(
             (
@@ -276,7 +303,7 @@ def _cache_key(race: Race) -> str:
             ),
             key=lambda t: t[1],
         )
-        snapshot = "F:" + "|".join(f"{uid}@{igt}" for uid, igt in finishers)
+        snapshot = "F:" + "|".join(f"{uid}@{igt}" for uid, igt in finishers) + teams
     else:
         ids = sorted(str(p.user_id) for p in race.participants)
         scheduled = int(race.scheduled_at.timestamp()) if race.scheduled_at else "none"
@@ -290,6 +317,7 @@ def _cache_key(race: Race) -> str:
             + f"|tz={tz}"
             # Renamable in SETUP only, so the finished snapshot leaves it out.
             + f"|name={race.name}"
+            + teams
         )
     return hashlib.sha256(snapshot.encode("utf-8")).hexdigest()[:8]
 
@@ -305,11 +333,156 @@ async def render_race_og(
     cached = cache_dir / f"{race.id}-v{_TEMPLATE_VERSION}-{key}.png"
     if cached.exists():
         return cached.read_bytes(), key
-    ctx = await build_context(race, avatar_lookup=avatar_lookup)
-    svg = render_svg(race.status.value, ctx)
+    if race.is_relay:
+        ctx = await build_relay_context(race, avatar_lookup=avatar_lookup)
+        svg = render_svg("relay", ctx)
+    else:
+        ctx = await build_context(race, avatar_lookup=avatar_lookup)
+        svg = render_svg(race.status.value, ctx)
     png = await asyncio.to_thread(rasterize_svg, svg)
     cached.write_bytes(png)
     return png, key
+
+
+def race_og_description(race: Race) -> str:
+    """The share description of a race: what it is, its field, pool and host."""
+    status_label = STATUS_LABEL[race.status]
+    organizer = race.organizer.twitch_display_name or race.organizer.twitch_username
+    if race.is_relay:
+        field = f"relay race, {_relay_teams_label(race, len(relay_card_teams(race)))}"
+    else:
+        field = f"race, {len(race.participants)} player(s)"
+    return f"{status_label} {field}, {format_pool(race)}, hosted by {organizer}"
+
+
+# --- relay races ------------------------------------------------------------
+
+# The team colors: a copy of the web's PLAYER_COLORS (web/src/lib/dag/constants.ts),
+# which stays the source of truth; a test keeps the two lists equal.
+PLAYER_COLORS = (
+    "#45AEE0",
+    "#E9718C",
+    "#55CE82",
+    "#EE9550",
+    "#9184E8",
+    "#EFD35D",
+    "#3EC4AE",
+    "#D876E3",
+    "#D95C63",
+    "#A8D84C",
+    "#7B87E8",
+    "#47C495",
+    "#E5B24A",
+    "#E070AC",
+    "#3FC3DE",
+    "#8CC8EE",
+    "#EDA2A2",
+    "#92DFAC",
+    "#EFB683",
+    "#ABA3EC",
+)
+
+# One row per team; past the rows' room, the last row says how many are left out.
+_MAX_TEAM_ROWS = 4
+_PLACES = ("1st", "2nd", "3rd", "4th")
+# The team name runs from its x (after the rank column on a finished card) to
+# 20px before the members' avatars (x=640).
+_TEAM_NAME_X = 82
+_TEAM_NAME_X_RANKED = 150
+_TEAM_NAME_END = 620
+_TEAM_NAME_SIZE = 36
+_TEAM_NAME_FLOOR = 28
+_NEVER = dt.datetime.max.replace(tzinfo=UTC)
+
+
+def relay_card_teams(race: Race) -> list[tuple[RelayTeam, list[Participant]]]:
+    """The teams a relay card shows, with their members: an empty team is left
+    out. A finished race lists its finished teams by result (IGT, then finish
+    time), then the others; otherwise the teams keep the race's order."""
+    members: dict[UUID, list[Participant]] = {}
+    for p in race.participants:
+        if p.relay_team_id is not None:
+            members.setdefault(p.relay_team_id, []).append(p)
+    teams = [t for t in race.relay_teams if t.id in members]
+    if race.status == RaceStatus.FINISHED:
+        finished = sorted(
+            (t for t in teams if t.status == ParticipantStatus.FINISHED),
+            key=lambda t: (t.igt_ms, as_aware_utc(t.finished_at) or _NEVER),
+        )
+        teams = finished + [t for t in teams if t.status != ParticipantStatus.FINISHED]
+    return [(t, members[t.id]) for t in teams]
+
+
+def team_name_width(name: str, size: int) -> float:
+    """Estimated width of a team name in pixels: Barlow Condensed's average
+    advance per latin glyph, a full em per wide glyph (CJK, emoji), which a
+    system font draws."""
+    return sum(
+        size if unicodedata.east_asian_width(ch) in ("W", "F") else _BARLOW_MIXED_RATIO * size
+        for ch in name
+    )
+
+
+def _fit_team_name(name: str, width: int) -> tuple[str, int]:
+    """The team name and its font size: stepped down to a floor, then cut."""
+    size = _TEAM_NAME_SIZE
+    while size > _TEAM_NAME_FLOOR and team_name_width(name, size) > width:
+        size -= 2
+    if team_name_width(name, size) > width:
+        room = width - team_name_width("…", size)
+        while name and team_name_width(name, size) > room:
+            name = name[:-1]
+        name = name.rstrip() + "…"
+    return name, size
+
+
+def _relay_teams_label(race: Race, teams: int) -> str:
+    """ "4 teams of 3": no longer than a solo card's player count, so the bottom
+    line holds a long pool name beside the organizer and the schedule."""
+    return f"{_count_label(teams, 'team')} of {race.relay_team_size}"
+
+
+async def build_relay_context(race: Race, *, avatar_lookup: AvatarLookup) -> dict[str, Any]:
+    """The relay card: one row per team (color, name, members' avatars), and on a
+    finished race the rank and the team's time, or DNF."""
+    teams = relay_card_teams(race)
+    shown = teams if len(teams) <= _MAX_TEAM_ROWS else teams[: _MAX_TEAM_ROWS - 1]
+    ranked = race.status == RaceStatus.FINISHED
+    name_width = _TEAM_NAME_END - (_TEAM_NAME_X_RANKED if ranked else _TEAM_NAME_X)
+    rows = []
+    for index, (team, members) in enumerate(shown):
+        name, size = _fit_team_name(team.name, name_width)
+        done = ranked and team.status == ParticipantStatus.FINISHED
+        rows.append(
+            {
+                "name": name,
+                "name_size": size,
+                "color": PLAYER_COLORS[team.color_index % len(PLAYER_COLORS)],
+                "members": [
+                    {"avatar_b64": _b64(await _resolve(avatar_lookup, p.user.twitch_avatar_url))}
+                    for p in members[:RELAY_TEAM_SIZE_MAX]
+                ],
+                "rank": _PLACES[index] if done else None,
+                "time": (_format_igt(team.igt_ms) if done else "DNF") if ranked else None,
+            }
+        )
+    return {
+        "status": race.status.value,
+        "race_name": _truncate(race.name, _MAX_RACE_NAME),
+        "status_label": STATUS_LABEL[race.status],
+        "accent_color": ACCENT_COLOR[race.status],
+        "pool_name": format_pool(race),
+        "participant_count_label": _relay_teams_label(race, len(teams)),
+        "organizer_name": race.organizer.twitch_display_name or race.organizer.twitch_username,
+        "scheduled_label": (
+            _format_scheduled(race.scheduled_at, getattr(race.organizer, "timezone", None))
+            if race.status == RaceStatus.SETUP
+            else None
+        ),
+        "name_x": _TEAM_NAME_X_RANKED if ranked else _TEAM_NAME_X,
+        "rows": rows,
+        "overflow_teams": len(teams) - len(shown),
+    }
 
 
 async def render_daily_og(race: Race, *, cache_dir: Path) -> bytes:
