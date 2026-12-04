@@ -964,6 +964,60 @@ for OBS up to 30, and relative to the canvas for OBS 31+, which then keeps
 the layout on any 16:9 canvas (1280x720, 2560x1440). Every item is locked,
 so a stray drag cannot move a source off its hole.
 
+## Relay races
+
+A relay race (`docs/RELAY.md`) is cast like any race, from its race page. Its
+leaderboard rows are teams, so every scene seats teams where it seats runners,
+and a team's POV hole shows the member who plays for it now. A relay race
+cannot join an event (`admin_attach_race_to_event` refuses it), so none of
+this meets a stage: no stage-keyed URL and no match file on a relay race.
+
+### The team POV page
+
+A runner's POV source loads Twitch's player for one channel; a team's must
+change channel when the baton passes, which the plate above it cannot do. The
+team POV page does: `/overlay/cast/race/<id>/pov?seat=<n>`, with the same
+seat parameters (`p1`..`p4`) and `delay` as the plates. It sits under the race
+layout, so it reads the same store, held back by the same `delay`: it switches
+on the plate's clock, never ahead of the caster's delayed video.
+
+The seat's team is the one the plates seat there (`resolveSlots` over the same
+`p1`..`p4`). The member it shows (`relaySeatRunnerId` in `web/src/lib/relay.ts`):
+
+- the team's holder;
+- before the start, the team's first runner, so the presentation already shows
+  who starts;
+- otherwise (a free baton, a team finished or out), the last member who
+  played, read from the team's history (`relayLastRunnerId`), so the hole
+  never goes blank between holders.
+
+A member's Twitch login comes from the REST race, read again when the teams
+change in setup (the race page's `needsRaceRefetch` rule), and whenever the
+member to show is not in it yet; until then the channel already up stays
+(`nextPovLogin` in `web/src/lib/cast/pov.ts`). A seat with no team shows a
+black page.
+
+The page embeds the player with Twitch's embed API
+(`https://player.twitch.tv/js/embed/v1.js`, `Twitch.Player`, loaded by
+`loadTwitchEmbed` in `web/src/lib/cast/twitch-embed.ts`) and calls
+`setChannel` on a change. Twitch's embed rules bind it:
+
+- the player autoplays only if it is at least 400x300 and nothing on the page
+  covers it, even partly: the page renders the player and nothing else. In
+  OBS (2026-12-04), a panel over the player's corner kept it paused; beside
+  it, it played on its own;
+- `parent` must name the page's host (Twitch refuses an embed whose parent
+  does not match); `localhost` works over plain http, any other host needs
+  https.
+
+Measured in OBS on 2026-12-04: a channel switch shows the new stream after
+about 3 seconds, which lands within the loading screen of a take (the
+receiver is warped, the giver sent back to the Roundtable Hold); Twitch shows
+an ad at the page's first display, not at a switch; the sound follows the
+switch. Twitch announced in 2023 that it may turn embed autoplay off for a
+whole domain where the embed is not "a substantive or meaningful component"
+of the page, without publishing criteria: a risk to watch in production.
+
 ## Setting up in OBS
 
 1. On the race page, as one of its casters, open Cast Setup.
