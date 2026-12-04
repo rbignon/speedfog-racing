@@ -150,3 +150,138 @@ describe("buildCastLog", () => {
     expect(rows.map((r) => r.kind)).toEqual(["zone"]);
   });
 });
+
+describe("buildCastLog on a relay race", () => {
+  const members = [
+    { participant_id: "m1", name: "Kiofto" },
+    { participant_id: "m2", name: "Ugo" },
+    { participant_id: "m3", name: "Sora" },
+  ];
+  const team = (
+    history: {
+      node: string;
+      igt: number;
+      runner?: string;
+      takes?: { runner_id: string; igt_ms: number }[];
+    }[],
+  ) => ({
+    id: "t1",
+    twitch_username: "team-t1",
+    twitch_display_name: "Alpha",
+    color_index: 2,
+    status: "playing",
+    igt_ms: 0,
+    relay_members: members,
+    zone_history: history.map((h) => ({
+      node_id: h.node,
+      igt_ms: h.igt,
+      runner_id: h.runner,
+      relay_takes: h.takes,
+    })),
+  });
+
+  it("logs each take of a zone, newest first, from its giver", () => {
+    const rows = buildCastLog(
+      [
+        team([
+          {
+            node: "n1",
+            igt: 1000,
+            runner: "m1",
+            takes: [
+              { runner_id: "m2", igt_ms: 2000 },
+              { runner_id: "m3", igt_ms: 3000 },
+            ],
+          },
+        ]),
+      ],
+      names,
+      10,
+    );
+    expect(
+      rows.map((r) => [r.kind, r.igtMs, r.runner, r.giver, r.zone]),
+    ).toEqual([
+      ["baton", 3000, "Sora", "Ugo", "Stormveil Castle"],
+      ["baton", 2000, "Ugo", "Kiofto", "Stormveil Castle"],
+      ["zone", 1000, "Kiofto", undefined, "Stormveil Castle"],
+    ]);
+    expect(rows.every((r) => r.name === "Alpha" && r.colorIndex === 2)).toBe(
+      true,
+    );
+  });
+
+  it("puts a take above an entry at the same time", () => {
+    const rows = buildCastLog(
+      [
+        team([
+          {
+            node: "n1",
+            igt: 1000,
+            runner: "m1",
+            takes: [{ runner_id: "m2", igt_ms: 2000 }],
+          },
+          { node: "n2", igt: 2000, runner: "m2" },
+        ]),
+      ],
+      names,
+      10,
+    );
+    expect(rows.map((r) => [r.kind, r.igtMs])).toEqual([
+      ["baton", 2000],
+      ["zone", 2000],
+      ["zone", 1000],
+    ]);
+  });
+
+  it("skips a take whose runner is no member, and names no giver it cannot", () => {
+    const rows = buildCastLog(
+      [
+        team([
+          {
+            node: "n1",
+            igt: 1000,
+            runner: "gone",
+            takes: [
+              { runner_id: "gone2", igt_ms: 1500 },
+              { runner_id: "m2", igt_ms: 2000 },
+            ],
+          },
+        ]),
+      ],
+      names,
+      10,
+    );
+    expect(rows.map((r) => [r.kind, r.runner, r.giver])).toEqual([
+      ["baton", "Ugo", undefined],
+      ["zone", undefined, undefined],
+    ]);
+  });
+
+  it("names no giver on a runner taking the baton back", () => {
+    const rows = buildCastLog(
+      [
+        team([
+          {
+            node: "n1",
+            igt: 1000,
+            runner: "m1",
+            takes: [{ runner_id: "m1", igt_ms: 2000 }],
+          },
+        ]),
+      ],
+      names,
+      10,
+    );
+    expect(rows[0]).toMatchObject({ kind: "baton", runner: "Kiofto" });
+    expect(rows[0].giver).toBeUndefined();
+  });
+
+  it("names no runner on a solo race", () => {
+    const rows = buildCastLog(
+      [runner("a", [{ node: "n1", igt: 1000 }])],
+      names,
+      10,
+    );
+    expect(rows.map((r) => [r.kind, r.runner])).toEqual([["zone", undefined]]);
+  });
+});

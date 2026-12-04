@@ -994,6 +994,14 @@ deaths, IGT and zone are the team's, as on the leaderboard.
 - **Duel**: the card tightens to fit its height: team name, holder line and
   zone in the head, the weapons on one line, the roster in two columns
   (three from five members), deaths and IGT at the bottom.
+- **Metro**: the log names, after the team, the member who entered each
+  zone, and logs each baton taken as a row of its own in the team color at
+  the take's IGT: the torch, then "<taker> takes the baton from <giver>",
+  the giver being who held it before (the zone's runner for its first take,
+  the previous taker after it; no "from" when a runner takes it back or the
+  giver has left the team). A take sorts above an entry at the same IGT, as
+  an outcome does; a take by someone no longer in the team is left out
+  (`buildCastLog` in `web/src/lib/cast/log.ts`).
 
 The avatars and each team's first runner come from the REST race, read again
 when the teams change (`castRace`), so a member who joins after the scene

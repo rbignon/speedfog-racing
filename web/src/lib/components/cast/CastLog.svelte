@@ -3,6 +3,7 @@
   import type { CastLogRow } from "$lib/cast/log";
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import SkullIcon from "$lib/components/SkullIcon.svelte";
+  import RelayStateIcon from "$lib/components/RelayStateIcon.svelte";
 
   interface Props {
     /** Newest first, already capped to what the panel fits (see the metro
@@ -35,15 +36,32 @@
 >
   <span class="blk-title">Latest</span>
   <!-- A runner's outcome can share its IGT with their last entry: the kind
-       keeps the two rows' keys apart. -->
-  {#each rows as row (row.id + "-" + row.kind + "-" + row.igtMs)}
+       keeps the two rows' keys apart (and the runner a relay team's takes at
+       one IGT). -->
+  {#each rows as row (row.id + "-" + row.kind + "-" + row.igtMs + "-" + (row.runner ?? ""))}
     {@const color = PLAYER_COLORS[row.colorIndex % PLAYER_COLORS.length]}
     {@const died = row.kind === "zone" && (row.deaths ?? 0) > 0}
     <div class="fl">
       <span class="ft">{formatIgt(row.igtMs)}</span>
       <span class="fn" style="color: {color};">{row.name}</span>
-      <span class="fe" class:dead={died} class:finished={row.kind === "finish"}
-        >{#if row.kind === "finish"}finished{:else if row.kind === "dnf"}DNF{:else if row.kind === "dq"}DQ{:else if died}<SkullIcon
+      {#if row.runner && row.kind === "zone"}
+        <span class="fw">{row.runner}</span>
+      {/if}
+      <span
+        class="fe"
+        class:dead={died}
+        class:finished={row.kind === "finish"}
+        class:baton={row.kind === "baton"}
+        style:--c={color}
+        >{#if row.kind === "baton"}<span class="take"
+            ><RelayStateIcon
+              state="playing"
+              label="Baton taken"
+              size={15}
+            />{row.runner} takes the baton{row.giver
+              ? ` from ${row.giver}`
+              : ""}</span
+          >{:else if row.kind === "finish"}finished{:else if row.kind === "dnf"}DNF{:else if row.kind === "dq"}DQ{:else if died}<SkullIcon
             size={14}
           /> died in {row.zone}{:else}&rarr;
           {row.zone}{/if}</span
@@ -120,6 +138,34 @@
 
   .fe.dead {
     color: var(--color-danger);
+  }
+
+  /* A relay zone row names the member who entered the zone, after the
+   * team. */
+  .fw {
+    flex: none;
+    max-width: 30%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 500;
+    color: var(--color-text);
+  }
+
+  /* A baton taken, in the team's color: the torch, the taker, the giver. */
+  .fe.baton {
+    color: var(--c);
+    font-family: var(--font-display);
+    font-size: 19px;
+    font-weight: 500;
+  }
+
+  .take {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
 
   /* A finish in the finished colour of the standings beside it; a DNF or a
