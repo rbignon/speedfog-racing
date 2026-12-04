@@ -633,10 +633,9 @@
   // `?cast=1` opens the panel directly, so a caster can bookmark their own
   // setup rather than clicking through from the sidebar every time. The
   // panel is the casters' own: an organizer who does not cast has no scene
-  // to build. A relay race has none: the scenes seat runners, and its rows
-  // are teams.
+  // to build. A relay race's scenes seat its teams.
   $effect(() => {
-    if (page.url.searchParams.get("cast") === "1" && isCaster && !isRelay) {
+    if (page.url.searchParams.get("cast") === "1" && isCaster) {
       showCastSetup = true;
     }
   });
@@ -1450,7 +1449,7 @@
         >
       {/if}
 
-      {#if isCaster && !isRelay}
+      {#if isCaster}
         <button
           class="btn btn-outline cast-setup-btn"
           onclick={() => (showCastSetup = true)}>Cast Setup</button

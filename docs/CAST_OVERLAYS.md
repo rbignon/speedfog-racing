@@ -735,8 +735,7 @@ the page in its hole: that is the caster's own browser, live (see Browser).
 the "Cast Setup" button, or automatically by adding `?cast=1` to the race
 page's own URL. Only the race's casters see the button, and `?cast=1` opens
 the panel only for them: the race's organizer does not, unless they cast it
-too. A relay race offers neither: the scenes seat runners, and a relay
-race's rows are teams.
+too. On a relay race, the panel seats teams (see "Relay races" below).
 
 It gives a caster, without hand-editing a URL:
 
@@ -1017,6 +1016,15 @@ an ad at the page's first display, not at a switch; the sound follows the
 switch. Twitch announced in 2023 that it may turn embed autoplay off for a
 whole domain where the embed is not "a substantive or meaningful component"
 of the page, without publishing criteria: a risk to watch in production.
+
+### The setup panel on a relay race
+
+On a relay race (`relay_team_size` set) the panel's hole dropdowns list the
+teams with at least one member, by name, their value the team's seat key;
+the auto options name the team each silent hole seats (`relayRaceSeats`), and
+a pick shifts the auto holes after it as for runners. A "Teams" pill opens the
+scene list, and "Copy all scene URLs" includes the Teams scene's URL. The
+match download never shows on a relay race, which is never in a stage.
 
 ### The OBS collection on a relay race
 

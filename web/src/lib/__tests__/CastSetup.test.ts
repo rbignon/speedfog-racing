@@ -983,3 +983,100 @@ describe("CastSetup: OBS scene files", () => {
     );
   });
 });
+
+describe("CastSetup: relay race", () => {
+  const TEAM_A = "aaaaaaaa-0000-4000-8000-000000000000";
+  const TEAM_B = "bbbbbbbb-0000-4000-8000-000000000000";
+  const TEAM_E = "eeeeeeee-0000-4000-8000-000000000000";
+
+  function relayRace(): RaceDetail {
+    const team = (
+      id: string,
+      name: string,
+      colorIndex: number,
+      members: string[],
+    ) => ({
+      id,
+      name,
+      color_index: colorIndex,
+      placeholder: members.length === 0,
+      first_runner_id: members[0] ?? null,
+      member_ids: members,
+      status: "registered",
+    });
+    return {
+      ...fakeRace("race-r"),
+      relay_team_size: 2,
+      relay_teams: [
+        team(TEAM_A, "Alpha", 0, ["p1", "p2"]),
+        team(TEAM_B, "Beta", 1, ["p3", "p4"]),
+        team(TEAM_E, "Empty", 2, []),
+      ],
+    } as unknown as RaceDetail;
+  }
+
+  it("lists the teams with members in the hole dropdowns", () => {
+    const { container } = render(CastSetup, {
+      props: { race: relayRace(), onClose: () => {} },
+    });
+    const first =
+      container.querySelector<HTMLSelectElement>(".hole-grid select")!;
+    expect(
+      [...first.options].filter((o) => o.value !== "").map((o) => o.value),
+    ).toEqual(["team-aaaaaaaa", "team-bbbbbbbb"]);
+    expect(
+      [...first.options]
+        .filter((o) => o.value !== "")
+        .map((o) => o.textContent?.trim()),
+    ).toEqual(["Alpha", "Beta"]);
+  });
+
+  it("names the team each auto hole seats, shifted by a pick", async () => {
+    const { container } = render(CastSetup, {
+      props: { race: relayRace(), onClose: () => {} },
+    });
+    expect(autoOptionLabels(container).slice(0, 2)).toEqual([
+      "(auto: Alpha)",
+      "(auto: Beta)",
+    ]);
+    const first =
+      container.querySelector<HTMLSelectElement>(".hole-grid select")!;
+    first.value = "team-bbbbbbbb";
+    await fireEvent.change(first);
+    expect(autoOptionLabels(container)[1]).toBe("(auto: Alpha)");
+  });
+
+  it("offers the Teams scene on a relay race only", () => {
+    const relay = render(CastSetup, {
+      props: { race: relayRace(), onClose: () => {} },
+    });
+    expect(scenePillLabels(relay.container)).toContain("Teams");
+    relay.unmount();
+    const solo = render(CastSetup, {
+      props: { race: fakeRace(), onClose: () => {} },
+    });
+    expect(scenePillLabels(solo.container)).not.toContain("Teams");
+  });
+
+  it("downloads a collection with the Teams scene and the team POV pages", async () => {
+    const { container } = render(CastSetup, {
+      props: { race: relayRace(), onClose: () => {} },
+    });
+    const download = [...container.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Download OBS scenes",
+    ) as HTMLButtonElement;
+    await fireEvent.click(download);
+    const collection = vi.mocked(downloadJson).mock.calls[0][1] as {
+      sources: { id: string; name: string; settings: { url?: string } }[];
+    };
+    const names = collection.sources.map((s) => s.name);
+    expect(names).toContain("Teams");
+    const povs = collection.sources.filter((s) => s.name.startsWith("POV "));
+    expect(povs.map((s) => s.name).sort()).toEqual(["POV Alpha", "POV Beta"]);
+    for (const pov of povs) {
+      expect(new URL(pov.settings.url!).pathname).toBe(
+        "/overlay/cast/race/race-r/pov",
+      );
+    }
+  });
+});

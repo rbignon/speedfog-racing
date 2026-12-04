@@ -15,6 +15,7 @@
     formatGeo,
     isEveningScene,
     isSlateScene,
+    sceneSeatCount,
     SLATE_SCENES,
     type CastSceneId,
   } from "$lib/cast/layout";
@@ -25,11 +26,13 @@
     duelHoleSeats,
     obsFileName,
     raceSeats,
+    relayRaceSeats,
     stageFieldSettled,
     stageFieldSize,
     stageKeyOf,
     stageSeats,
   } from "$lib/cast/obs-export";
+  import { relaySeatKey } from "$lib/relay";
 
   interface Props {
     race: RaceDetail;
@@ -58,6 +61,32 @@
     { id: "pause", label: "Pause" },
     { id: "end", label: "End" },
   ];
+
+  // A relay race seats teams where any other race seats runners (see "Relay
+  // races" in docs/CAST_OVERLAYS.md): its scenes' rows are teams, keyed by
+  // their seat key, and the Teams scene presents them before the start.
+  let isRelay = $derived(race.relay_team_size != null);
+  let sceneOptions = $derived<SceneOption[]>(
+    isRelay
+      ? [{ id: "teams", label: "Teams" }, ...SCENE_OPTIONS]
+      : SCENE_OPTIONS,
+  );
+  // What a hole can seat: the race's runners, or a relay race's teams with
+  // at least one member (the ones its scenes show).
+  let seatOptions = $derived(
+    isRelay
+      ? race.relay_teams
+          .filter((t) => t.member_ids.length > 0)
+          .map((t) => ({ value: relaySeatKey(t.id), label: t.name }))
+      : race.participants.map((p) => ({
+          value: p.user.twitch_username,
+          label: p.user.twitch_display_name || p.user.twitch_username,
+        })),
+  );
+  // The seats the scenes fill for these pins, as the race file writes them.
+  function seatsFor(pins: (string | null)[]) {
+    return isRelay ? relayRaceSeats(race, pins) : raceSeats(race, pins);
+  }
 
   interface StoredSettings {
     scene: CastSceneId;
@@ -95,6 +124,7 @@
   }
 
   const SCENE_IDS: CastSceneId[] = [
+    "teams",
     "quad",
     "focus",
     "metro",
@@ -401,13 +431,10 @@
   });
 
   let layout = $derived(sceneLayout(scene, { cams, focus: focusSlot }));
-  // One POV dropdown per POV or hero hole the scene cuts: four on quad and
-  // focus, two on duel, none on metro, browser and the evening scenes,
-  // which seat nobody
-  // (buildCastUrl carries the same count of p<n>).
-  let seatCount = $derived(
-    layout.holes.filter((h) => h.role === "pov" || h.role === "hero").length,
-  );
+  // One POV dropdown per seat the scene reads (`sceneSeatCount`, the count
+  // of p<n> buildCastUrl carries): four on quad, focus and teams, two on
+  // duel, none on metro, browser and the evening scenes, which seat nobody.
+  let seatCount = $derived(sceneSeatCount(scene));
   // Each hole's auto option names whoever the scene would seat there with
   // that hole silent: the same resolveSlots the scenes run (through
   // raceSeats, which seats the race file too), over the same holes they
@@ -417,10 +444,7 @@
   let autoLabels = $derived.by(() => {
     const wanted = slots.slice(0, seatCount);
     return wanted.map((_, i) => {
-      const seated = raceSeats(
-        race,
-        wanted.map((s, j) => (j === i ? null : s)),
-      )[i];
+      const seated = seatsFor(wanted.map((s, j) => (j === i ? null : s)))[i];
       return seated ? `(auto: ${seated.name})` : "(auto: nobody)";
     });
   });
@@ -437,6 +461,7 @@
   // evening URL would just point at a 404.
   let allUrls = $derived.by(() => {
     const ids: CastSceneId[] = ["quad", "focus", "duel", "metro", "browser"];
+    if (isRelay) ids.unshift("teams");
     if (eventSlug && stageKey) ids.push("intro", "talk", "pause", "end");
     return ids.map((id) => buildCastUrl(origin, id, urlOpts));
   });
@@ -469,9 +494,9 @@
       buildObsCollection({
         origin,
         collectionName: `SpeedFog - ${race.name}`,
-        seats: raceSeats(race, slots),
-        duelSeats: duelHoleSeats((pins) => raceSeats(race, pins), slots),
-        fieldSize: race.participants.length,
+        seats: seatsFor(slots),
+        duelSeats: duelHoleSeats(seatsFor, slots),
+        fieldSize: isRelay ? seatOptions.length : race.participants.length,
         url: {
           raceId: race.id,
           cams,
@@ -483,6 +508,7 @@
         },
         includeEvening: !!eventSlug && !!stageKey,
         positionNames,
+        relay: isRelay,
       }),
     );
   }
@@ -560,7 +586,7 @@
   </div>
 
   <div class="scene-picker">
-    {#each SCENE_OPTIONS as option (option.label)}
+    {#each sceneOptions as option (option.label)}
       <button
         type="button"
         class="pill"
@@ -587,11 +613,8 @@
               onchange={(e) => handleSlotChange(i, e)}
             >
               <option value="">{autoLabels[i]}</option>
-              {#each race.participants as p (p.id)}
-                <option value={p.user.twitch_username}
-                  >{p.user.twitch_display_name ||
-                    p.user.twitch_username}</option
-                >
+              {#each seatOptions as option (option.value)}
+                <option value={option.value}>{option.label}</option>
               {/each}
             </select>
             {#if slotErrors[i]}
