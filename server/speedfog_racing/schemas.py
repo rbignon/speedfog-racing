@@ -544,6 +544,8 @@ class RaceResponse(BaseModel):
     mode: RunMode
     # The race drew a SEEN seed: it counts on no speedrun board until a reroll.
     seed_was_seen: bool = False
+    # Runners per team on a relay race, null on every other race.
+    relay_team_size: int | None = None
     participant_count: int
     participant_previews: list[ParticipantPreview] = []
     seed_total_layers: int | None = None

@@ -85,6 +85,8 @@ export interface Race {
   private_dag: boolean;
   deathless: boolean;
   race_items: boolean;
+  /** Runners per team on a relay race, null on every other race. */
+  relay_team_size?: number | null;
   custom_rules: string | null;
   daily_date: string | null;
   mode: RunMode;

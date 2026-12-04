@@ -10,9 +10,9 @@
   // players / mode / organizer row and `showRole={false}` the viewer's role
   // mark, for a surrounding surface that already carries that context; the
   // race keeps its full card everywhere else. `variant="narrow"` fits a side
-  // column: no status signals nor foot, the seed type, game mode and deathless
-  // tag on one line, the date on its own, then the avatars, so a JOIN strip
-  // still fits.
+  // column: no status signals nor foot, the seed type or format, game mode and
+  // deathless tag on one line, the date on its own, then the avatars, so a
+  // JOIN strip still fits.
   let {
     race,
     variant = "default",
@@ -35,6 +35,19 @@
   );
   let overflowCount = $derived(
     Math.max(0, race.participant_count - race.participant_previews.length),
+  );
+  // The relay and Elden Drift formats, named (and explained by the tooltip)
+  // as the race creation page's tiles do: classic shows no chip, speedrun and
+  // Set Seed ride RunModeChip.
+  let formatChip = $derived(
+    race.relay_team_size
+      ? {
+          label: narrow ? "Relay" : `Relay - Teams of ${race.relay_team_size}`,
+          title: "Teams pass the baton",
+        }
+      : race.race_items
+        ? { label: "Elden Drift", title: "Boss kills give items" }
+        : null,
   );
   let winner = $derived(
     race.status === "finished" && race.participant_previews[0]?.placement === 1
@@ -142,6 +155,11 @@
       {#if narrow}
         <div class="race-meta narrow-line">
           <RunModeChip mode={race.mode} short />
+          {#if formatChip}
+            <span class="chip format-chip" title={formatChip.title}
+              >{formatChip.label}</span
+            >
+          {/if}
           {#if race.pool_name}
             <span
               >{race.pool_display_name || formatPoolName(race.pool_name)}</span
@@ -263,6 +281,11 @@
               >
             {/if}
             <RunModeChip mode={race.mode} />
+            {#if formatChip}
+              <span class="chip format-chip" title={formatChip.title}
+                >{formatChip.label}</span
+              >
+            {/if}
           </div>
           <span class="byline">
             by
@@ -438,6 +461,13 @@
     letter-spacing: 0.09em;
     text-transform: uppercase;
     color: var(--color-danger);
+    cursor: default;
+  }
+
+  /* Relay and Elden Drift: RunModeChip's size, in the neutral chip colors */
+  .format-chip {
+    padding: 0.1rem 0.4rem;
+    font-size: 0.62rem;
     cursor: default;
   }
 

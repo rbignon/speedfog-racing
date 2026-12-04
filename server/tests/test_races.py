@@ -380,6 +380,21 @@ async def test_list_races_with_races(test_client, organizer, seed):
 
 
 @pytest.mark.asyncio
+async def test_list_races_carries_relay_team_size(test_client, organizer, async_session):
+    """A race card marks a relay race with its team size, read from the listing."""
+    async with async_session() as db:
+        db.add(Race(name="Relay", organizer_id=organizer.id, relay_team_size=3))
+        db.add(Race(name="Solo", organizer_id=organizer.id))
+        await db.commit()
+
+    async with test_client as client:
+        races = (await client.get("/api/races")).json()["races"]
+
+    sizes = {race["name"]: race["relay_team_size"] for race in races}
+    assert sizes == {"Relay": 3, "Solo": None}
+
+
+@pytest.mark.asyncio
 async def test_list_races_caps_listings_that_include_finished(
     test_client, organizer, async_session, monkeypatch
 ):

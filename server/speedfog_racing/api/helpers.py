@@ -256,6 +256,7 @@ def race_response(race: Race, user: User | None = None) -> RaceResponse:
         private_dag=race.private_dag,
         deathless=race.deathless,
         race_items=race.race_items,
+        relay_team_size=race.relay_team_size,
         custom_rules=race.custom_rules,
         daily_date=race.daily_date,
         mode=race.mode,
