@@ -511,33 +511,38 @@ function teamRow(over: Partial<WsParticipant> = {}): WsParticipant {
 }
 
 describe("relayHolderLine", () => {
-  it("writes the holder and the zone", () => {
-    expect(relayHolderLine(teamRow(), "Leyndell")).toBe("Kiofto, Leyndell");
-    expect(relayHolderLine(teamRow(), null)).toBe("Kiofto");
+  it("writes the zone alone on an unfolded team: its members name the holder", () => {
+    expect(relayHolderLine(teamRow(), "Leyndell", false)).toBe("Leyndell");
+    expect(relayHolderLine(teamRow(), null, false)).toBeNull();
   });
 
-  it("says offline instead of the zone when the holder has no connection", () => {
-    expect(
-      relayHolderLine(
-        teamRow({ relay_holder: "Linlin_Tv", mod_connected: false }),
-        "Raya Lucaria",
-      ),
-    ).toBe("Linlin_Tv offline");
+  it("names the holder again on a folded team", () => {
+    expect(relayHolderLine(teamRow(), "Leyndell", true)).toBe(
+      "Kiofto, Leyndell",
+    );
+    expect(relayHolderLine(teamRow(), null, true)).toBe("Kiofto");
   });
 
-  it("says the baton is free when a playing team has no holder", () => {
-    expect(
-      relayHolderLine(
-        teamRow({ relay_holder: null, relay_holder_id: null }),
-        "Leyndell",
-      ),
-    ).toBe("Baton free");
+  it("never writes offline: the dots carry it", () => {
+    const row = teamRow({ relay_holder: "Linlin_Tv", mod_connected: false });
+    expect(relayHolderLine(row, "Raya Lucaria", false)).toBe("Raya Lucaria");
+    expect(relayHolderLine(row, "Raya Lucaria", true)).toBe(
+      "Linlin_Tv, Raya Lucaria",
+    );
+  });
+
+  it("says the baton is free, folded or not", () => {
+    const row = teamRow({ relay_holder: null, relay_holder_id: null });
+    expect(relayHolderLine(row, "Leyndell", false)).toBe("Baton free");
+    expect(relayHolderLine(row, "Leyndell", true)).toBe("Baton free");
   });
 
   it("has no line for a team that is not playing or a row that is not a team", () => {
-    expect(relayHolderLine(teamRow({ status: "finished" }), "x")).toBeNull();
     expect(
-      relayHolderLine(teamRow({ relay_members: undefined }), "x"),
+      relayHolderLine(teamRow({ status: "finished" }), "x", true),
+    ).toBeNull();
+    expect(
+      relayHolderLine(teamRow({ relay_members: undefined }), "x", true),
     ).toBeNull();
   });
 });

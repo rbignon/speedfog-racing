@@ -289,17 +289,20 @@ export function coalesced(
   return { request, cancel };
 }
 
-/** The second line of a playing team's row: "<holder>, <zone>" ("<holder>"
- * without a zone), "<holder> offline" when the holder has no connection,
- * "Baton free" when nobody holds the baton. Null for a row that is not a team
- * and for a team that is not playing. */
+/** The second line of a playing team's row. Unfolded, the member list names
+ * the holder, so the line is the zone alone (null without one); folded, it
+ * names the holder again: "<holder>, <zone>", or "<holder>" without a zone.
+ * "Baton free" when nobody holds the baton, folded or not. The connection is
+ * never written: the dots carry it. Null for a row that is not a team and for
+ * a team that is not playing. */
 export function relayHolderLine(
   row: WsParticipant,
   zone: string | null,
+  folded: boolean,
 ): string | null {
   if (!row.relay_members || row.status !== "playing") return null;
   if (!row.relay_holder) return "Baton free";
-  if (!row.mod_connected) return `${row.relay_holder} offline`;
+  if (!folded) return zone;
   return zone ? `${row.relay_holder}, ${zone}` : row.relay_holder;
 }
 

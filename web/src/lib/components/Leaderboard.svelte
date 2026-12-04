@@ -180,7 +180,9 @@
           isPlaying && showRunDetails
             ? zoneName(participant.current_zone)
             : null}
-        {@const holderLine = isTeam ? relayHolderLine(participant, zone) : null}
+        {@const holderLine = isTeam
+          ? relayHolderLine(participant, zone, !isUnfolded)
+          : null}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <li
           class="participant"
@@ -232,6 +234,9 @@
                       <span
                         class="conn-dot"
                         class:connected={participant.mod_connected}
+                        class:offline={!participant.mod_connected &&
+                          !!participant.relay_holder}
+                        class:no-holder={isPlaying && !participant.relay_holder}
                         title={participant.mod_connected
                           ? "Mod connected"
                           : "Mod disconnected"}
@@ -344,6 +349,7 @@
             {:else if holderLine}
               <span
                 class="zone"
+                class:baton-free={!participant.relay_holder}
                 title={zone
                   ? (zoneNames?.get(participant.current_zone ?? "") ?? "")
                   : ""}>{holderLine}</span
@@ -824,6 +830,21 @@
 
   .conn-dot.connected {
     background: var(--color-success, #22c55e);
+  }
+
+  /* A relay team's dot is its holder's: red when the holder's mod is not
+     connected (a solo row's stays grey), hidden in place while the baton is
+     free, so the team name does not shift. */
+  .conn-dot.offline {
+    background: var(--color-danger);
+  }
+
+  .conn-dot.no-holder {
+    visibility: hidden;
+  }
+
+  .zone.baton-free {
+    color: var(--color-warning);
   }
 
   .empty {

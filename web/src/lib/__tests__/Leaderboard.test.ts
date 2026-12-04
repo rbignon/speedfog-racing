@@ -339,29 +339,87 @@ describe("Leaderboard: relay team rows", () => {
     ).toBeTruthy();
   });
 
-  it("writes the holder and the zone on the second line", () => {
+  const zoneNames = new Map([["z1", "Leyndell, Royal Capital"]]);
+  const fold = () =>
+    fireEvent.click(
+      screen.getByRole("button", { name: /Red Team/, expanded: true }),
+    );
+
+  it("writes the zone alone under an unfolded team, the holder again once folded", async () => {
     const { container } = render(Leaderboard, {
       props: props({
         participants: [teamRow({ current_zone: "z1" })],
-        zoneNames: new Map([["z1", "Leyndell, Royal Capital"]]),
+        zoneNames,
       }),
     });
-    const line = container.querySelector(".zone");
-    expect(line?.textContent).toBe("Kiofto, Leyndell, Royal Cap\u2026");
-    expect(line?.getAttribute("title")).toBe("Leyndell, Royal Capital");
+    const line = () => container.querySelector(".zone");
+    expect(line()?.textContent).toBe("Leyndell, Royal Cap\u2026");
+    expect(line()?.getAttribute("title")).toBe("Leyndell, Royal Capital");
+    await fold();
+    expect(line()?.textContent).toBe("Kiofto, Leyndell, Royal Cap\u2026");
   });
 
-  it("keeps the zone out of the holder line's tooltip while run details are hidden", () => {
+  it("run details hidden: no line under an unfolded team, the holder alone once folded", async () => {
     const { container } = render(Leaderboard, {
       props: props({
         showRunDetails: false,
         participants: [teamRow({ current_zone: "z1" })],
-        zoneNames: new Map([["z1", "Leyndell, Royal Capital"]]),
+        zoneNames,
       }),
     });
-    const line = container.querySelector(".zone");
-    expect(line?.textContent).toBe("Kiofto");
-    expect(line?.getAttribute("title") ?? "").toBe("");
+    expect(container.querySelector(".zone")).toBeNull();
+    await fold();
+    expect(container.querySelector(".zone")?.textContent).toBe("Kiofto");
+    expect(container.querySelector(".zone")?.getAttribute("title") ?? "").toBe(
+      "",
+    );
+  });
+
+  it("holder offline: the team dot turns red and no line says offline", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        participants: [teamRow({ current_zone: "z1", mod_connected: false })],
+        zoneNames,
+      }),
+    });
+    const dot = container.querySelector(".team-toggle .conn-dot")!;
+    expect(dot.classList.contains("offline")).toBe(true);
+    expect(dot.classList.contains("connected")).toBe(false);
+    expect(container.textContent).not.toMatch(/offline/i);
+  });
+
+  it("baton free: an amber line and the team dot hidden in its place", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        participants: [
+          teamRow({
+            relay_holder: null,
+            relay_holder_id: null,
+            mod_connected: false,
+          }),
+        ],
+      }),
+    });
+    const line = container.querySelector(".zone")!;
+    expect(line.textContent).toBe("Baton free");
+    expect(line.classList.contains("baton-free")).toBe(true);
+    const dot = container.querySelector(".team-toggle .conn-dot")!;
+    expect(dot.classList.contains("no-holder")).toBe(true);
+    expect(dot.classList.contains("offline")).toBe(false);
+  });
+
+  it("a solo row's disconnected dot stays grey", () => {
+    const { container } = render(Leaderboard, {
+      props: {
+        participants: [
+          fakeParticipant({ status: "playing", daily_points: null }),
+        ],
+        mode: "running",
+      },
+    });
+    expect(
+      container.querySelector(".conn-dot")!.classList.contains("offline"),
+    ).toBe(false);
   });
 
   it("a member's profile link opens a new tab and does not select the row", async () => {
