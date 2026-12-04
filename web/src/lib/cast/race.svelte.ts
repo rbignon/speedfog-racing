@@ -10,16 +10,27 @@ import { coalesced, needsRaceRefetch } from "$lib/relay";
  * its first runner live there, not on the live rows. A solo race is never
  * read again. `request` asks for a read now, for a member the scene cannot
  * name yet. Call it while the scene initialises.
+ *
+ * `initial` is read reactively: a stage-following scene moves to the stage's
+ * next race in place (same route, so SvelteKit keeps the page and only its
+ * `data` changes), and the race shown is then that one, never a read of the
+ * race before.
  */
 export function castRace(initial: () => RaceDetail): {
   readonly current: RaceDetail;
   request: () => void;
 } {
-  let race = $state<RaceDetail>(untrack(initial));
+  // The last read, kept only while it is of the race the page shows.
+  let fetched = $state<RaceDetail | null>(null);
+  const race = $derived.by(() => {
+    const base = initial();
+    return fetched?.id === base.id ? fetched : base;
+  });
   const refetch = coalesced(async () => {
+    const id = untrack(() => initial().id);
     try {
-      const fresh = await fetchRace(race.id);
-      if (fresh.id === race.id) race = fresh;
+      const fresh = await fetchRace(id);
+      if (fresh.id === untrack(() => initial().id)) fetched = fresh;
     } catch (e) {
       console.error("Failed to refresh the race:", e);
     }

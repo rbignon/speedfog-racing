@@ -474,6 +474,17 @@ export function relaySeatKey(teamId: string): string {
   return `team-${teamId.slice(0, 8)}`;
 }
 
+/** The rows a cast scene seats: every runner of a solo race; on a relay race
+ * the teams with at least one member, as the setup panel and the OBS file
+ * seat them (`relayRaceSeats`). In setup the server also keeps a team created
+ * ahead with no members yet as a row; seating it would give it a hole, and
+ * shift every seat after it when it drops at the start. */
+export function relaySeatPool<T extends Pick<WsParticipant, "relay_members">>(
+  rows: T[],
+): T[] {
+  return rows.filter((r) => !r.relay_members || r.relay_members.length > 0);
+}
+
 /** The last runner of a team in play order (the walk of `relaySteps`, on
  * ids): who played last, whether or not they still hold the baton. Null
  * before any entry names a runner. */

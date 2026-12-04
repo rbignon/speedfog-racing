@@ -74,3 +74,96 @@ describe("cast duel scene: standings", () => {
     expect(container.querySelector(".clb .lrow.more")).toBeNull();
   });
 });
+
+// A stage-following scene moves to the stage's next race in place: SvelteKit
+// keeps the page and hands it the new race as `data`, so the cards must read
+// that race's avatars, not the first race's.
+describe("cast duel scene: a stage hand-over", () => {
+  function raceData(id: string, prefix: string) {
+    return {
+      race: {
+        id,
+        name: `Race ${id}`,
+        status: "running",
+        started_at: new Date(Date.now() - 60_000).toISOString(),
+        participants: [0, 1].map((i) => ({
+          id: `${prefix}-${i}`,
+          user: { twitch_avatar_url: `${id}-${i}.png` },
+        })),
+        relay_team_size: null,
+        seed_total_layers: 10,
+      },
+      castParams: parseCastParams(new URL("http://localhost/?cams=2")),
+      partnerName: null,
+    };
+  }
+
+  it("shows the next race's avatars", async () => {
+    raceStore.participants = [0, 1].map((i) => ({
+      ...runner(i),
+      id: `a-${i}`,
+    }));
+    const { container, rerender } = render(DuelScene, {
+      props: { data: raceData("r-1", "a") } as never,
+    });
+    raceStore.participants = [0, 1].map((i) => ({
+      ...runner(i),
+      id: `b-${i}`,
+    }));
+    await rerender({ data: raceData("r-2", "b") } as never);
+    const avatars = [...container.querySelectorAll("img.dav")].map((img) =>
+      img.getAttribute("src"),
+    );
+    expect(avatars).toEqual(["r-2-0.png", "r-2-1.png"]);
+  });
+});
+
+// In setup the server keeps a team its organizer created ahead as a row with
+// no members; the setup panel and the OBS file seat only teams with members,
+// and the scenes seat the same ones.
+describe("cast duel scene: a relay race in setup", () => {
+  it("seats no team without members", () => {
+    const team = (i: number, members: string[]) =>
+      ({
+        ...runner(i),
+        id: `t-${i}`,
+        twitch_username: `team-t${i}`,
+        twitch_display_name: ["Empty", "Alpha", "Beta"][i],
+        status: "registered",
+        relay_cap: 10,
+        relay_holder_id: null,
+        relay_members: members.map((m) => ({
+          participant_id: m,
+          name: m,
+          zones: 0,
+          status: "registered",
+          online: true,
+          ready: false,
+          validated: false,
+        })),
+      }) as unknown as WsParticipant;
+    raceStore.participants = [team(0, []), team(1, ["a"]), team(2, ["b"])];
+    const { container } = render(DuelScene, {
+      props: {
+        data: {
+          race: {
+            id: "r-1",
+            name: "Relay",
+            status: "setup",
+            started_at: null,
+            participants: [],
+            relay_team_size: 2,
+            relay_teams: [],
+            seed_total_layers: 10,
+          },
+          castParams: parseCastParams(new URL("http://localhost/?cams=2")),
+          partnerName: null,
+        },
+      } as never,
+    });
+    const names = [...container.querySelectorAll(".dname")].map((n) =>
+      n.textContent?.trim(),
+    );
+    expect(names).toEqual(["Alpha", "Beta"]);
+  });
+});

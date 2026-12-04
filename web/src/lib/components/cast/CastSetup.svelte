@@ -19,7 +19,11 @@
     SLATE_SCENES,
     type CastSceneId,
   } from "$lib/cast/layout";
-  import { buildCastUrl, type CastUrlOpts } from "$lib/cast/urls";
+  import {
+    buildCastUrl,
+    buildTeamPovUrl,
+    type CastUrlOpts,
+  } from "$lib/cast/urls";
   import { buildObsCollection } from "$lib/cast/obs";
   import {
     downloadJson,
@@ -458,12 +462,29 @@
 
   // Every race scene this race can show, plus the evening scenes once the
   // caster has actually picked which stage they show: an unconfigured
-  // evening URL would just point at a 404.
+  // evening URL would just point at a 404. On a relay race, then the team
+  // POV page of each seated team, what its POV holes take (on the plates'
+  // seats and delay, so it follows the holder on their clock).
   let allUrls = $derived.by(() => {
     const ids: CastSceneId[] = ["quad", "focus", "duel", "metro", "browser"];
     if (isRelay) ids.unshift("teams");
     if (eventSlug && stageKey) ids.push("intro", "talk", "pause", "end");
-    return ids.map((id) => buildCastUrl(origin, id, urlOpts));
+    const urls = ids.map((id) => buildCastUrl(origin, id, urlOpts));
+    if (isRelay) {
+      seatsFor(slots).forEach((seat, i) => {
+        if (seat) {
+          urls.push(
+            buildTeamPovUrl(origin, {
+              raceId: race.id,
+              seat: i + 1,
+              slots,
+              delayS,
+            }),
+          );
+        }
+      });
+    }
+    return urls;
   });
 
   let urlCopied = $state(false);

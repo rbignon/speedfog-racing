@@ -64,6 +64,14 @@
       {/if}
       <div class="who">
         <div class="line">
+          {#if row.offline}
+            <span
+              class="offline"
+              role="img"
+              aria-label="Mod disconnected"
+              title="Mod disconnected"
+            ></span>
+          {/if}
           <span class="pname">{row.name}</span>
           {#if row.starts}<span class="starts">Starts</span>{/if}
         </div>
@@ -216,6 +224,16 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+  }
+
+  /* A member whose mod is disconnected mid-race: the race page's red
+   * connection dot, shown only on the exception. */
+  .offline {
+    flex: none;
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    background: var(--color-danger);
   }
 
   .starts {

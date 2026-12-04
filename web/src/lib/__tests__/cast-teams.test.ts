@@ -67,7 +67,14 @@ function rosterOf(...members: Partial<RelayRosterMember>[]) {
 describe("teamColumnRows", () => {
   it("marks the first runner and reads who is ready before the start", () => {
     const rows = teamColumnRows(
-      teamRow(),
+      teamRow({
+        // `ready` (relay_ready: at the Roundtable, ready to take the baton)
+        // is only ever sent once the race runs.
+        relay_members: [
+          member({ participant_id: "a", ready: false }),
+          member({ participant_id: "b", status: "registered" }),
+        ],
+      }),
       rosterOf({ participant_id: "a" }, { participant_id: "b" }),
       "setup",
       "b",
@@ -78,6 +85,42 @@ describe("teamColumnRows", () => {
       ["a", false, true, "Ready"],
       ["b", true, false, "Not ready"],
     ]);
+  });
+
+  // A runner's status stays "ready" once their mod has reported it, even
+  // after the game is closed: ready also needs the mod connected.
+  it("reads a member whose game is closed as not ready", () => {
+    const [row] = teamColumnRows(
+      teamRow({
+        relay_members: [member({ participant_id: "a", online: false })],
+      }),
+      rosterOf({}),
+      "setup",
+      null,
+    );
+    expect([row.ready, row.state, row.label]).toEqual([
+      false,
+      "waiting",
+      "Not ready",
+    ]);
+  });
+
+  it("flags a member offline while the race runs, never one done", () => {
+    const rows = teamColumnRows(
+      teamRow({
+        status: "playing",
+        relay_holder_id: "a",
+        relay_members: [
+          member({ participant_id: "a", status: "playing", online: false }),
+          member({ participant_id: "b", status: "playing", online: true }),
+          member({ participant_id: "c", status: "finished", online: false }),
+        ],
+      }),
+      rosterOf({}),
+      "running",
+      null,
+    );
+    expect(rows.map((r) => r.offline)).toEqual([true, false, false]);
   });
 
   it("drops the start mark once running and reads the state and quota", () => {

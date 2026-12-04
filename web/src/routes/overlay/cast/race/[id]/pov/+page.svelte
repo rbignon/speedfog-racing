@@ -13,7 +13,7 @@
   import { nextPovLogin, parseSeat } from "$lib/cast/pov";
   import { castRace } from "$lib/cast/race.svelte";
   import { loadTwitchEmbed, type TwitchPlayer } from "$lib/cast/twitch-embed";
-  import { relaySeatKey, relaySeatRunnerId } from "$lib/relay";
+  import { relaySeatKey, relaySeatRunnerId, relaySeatPool } from "$lib/relay";
 
   let { data } = $props();
 
@@ -30,7 +30,10 @@
   let raceStatus = $derived(raceStore.race?.status ?? race.status);
   let team = $derived(
     seat
-      ? resolveSlots(raceStore.leaderboard, data.castParams.slots)[seat - 1]
+      ? resolveSlots(
+          relaySeatPool(raceStore.leaderboard),
+          data.castParams.slots,
+        )[seat - 1]
       : null,
   );
   let firstRunnerId = $derived.by(() => {

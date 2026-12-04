@@ -28,6 +28,7 @@ import {
   relaySeatCard,
   relayLastRunnerId,
   relaySeatKey,
+  relaySeatPool,
   relaySeatRunnerId,
   relayStartBlocker,
   teamChoiceOptions,
@@ -1100,5 +1101,27 @@ describe("relaySeatCard", () => {
     expect(
       relaySeatCard(row({ relay_members: null }), race, "running"),
     ).toBeNull();
+  });
+});
+
+describe("relaySeatPool", () => {
+  const row = (id: string, members: string[] | null) =>
+    ({
+      id,
+      relay_members: members?.map((m) => ({ participant_id: m })) ?? null,
+    }) as unknown as WsParticipant;
+
+  it("leaves out a team without members, as the setup panel does", () => {
+    const pool = relaySeatPool([
+      row("empty", []),
+      row("alpha", ["a"]),
+      row("beta", ["b", "c"]),
+    ]);
+    expect(pool.map((r) => r.id)).toEqual(["alpha", "beta"]);
+  });
+
+  it("keeps every runner of a solo race", () => {
+    const pool = relaySeatPool([row("a", null), row("b", null)]);
+    expect(pool.map((r) => r.id)).toEqual(["a", "b"]);
   });
 });

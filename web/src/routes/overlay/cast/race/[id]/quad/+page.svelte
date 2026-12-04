@@ -4,7 +4,7 @@
   import { sceneLayout, quadSeat } from "$lib/cast/layout";
   import { resolveSlots } from "$lib/cast/params";
   import { castRace } from "$lib/cast/race.svelte";
-  import { relaySeatCard } from "$lib/relay";
+  import { relaySeatCard, relaySeatPool } from "$lib/relay";
   import { parseDagGraph } from "$lib/dag";
   import CastPlate from "$lib/components/cast/CastPlate.svelte";
   import CastDesk from "$lib/components/cast/CastDesk.svelte";
@@ -16,7 +16,9 @@
   let layout = $derived(sceneLayout("quad", { cams: params.cams }));
 
   // Live rows, seated in the order the URL asked for.
-  let seated = $derived(resolveSlots(raceStore.leaderboard, params.slots));
+  let seated = $derived(
+    resolveSlots(relaySeatPool(raceStore.leaderboard), params.slots),
+  );
   // Which POV holes actually hold a runner right now, for CastPlate: a
   // field smaller than four should not pierce a hole nobody sits in.
   let seatedSlots = $derived(seated.flatMap((p, i) => (p ? [i + 1] : [])));

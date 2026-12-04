@@ -21,7 +21,12 @@ export interface TeamColumnRow {
   traitDescription: string | null;
   /** The team's first runner, before the start only. */
   starts: boolean;
+  /** Before the start: the member's mod reported ready and is connected
+   * now (the status alone stays "ready" after the game is closed). */
   ready: boolean;
+  /** Once the race runs: the member's mod is disconnected while they still
+   * play or wait. */
+  offline: boolean;
   state: RelayMemberState;
   /** The state icon's accessible name; "Not ready" before the start. */
   label: string;
@@ -39,6 +44,10 @@ export function teamColumnRows(
   const setup = raceStatus === "setup";
   return relayRosterLines(row, row.status === "disqualified").map((line) => {
     const known = roster.get(line.participantId);
+    const ready = setup && line.state === "ready" && line.online;
+    // Before the start the icon says ready or not; once running, the state.
+    const state: RelayMemberState =
+      !setup || line.state === "out" ? line.state : ready ? "ready" : "waiting";
     return {
       participantId: line.participantId,
       name: line.name,
@@ -52,9 +61,19 @@ export function teamColumnRows(
       trait: known?.trait ?? null,
       traitDescription: known?.trait_description ?? null,
       starts: setup && line.participantId === firstRunnerId,
-      ready: line.state === "ready",
-      state: line.state,
-      label: setup && line.state !== "ready" ? "Not ready" : line.label,
+      ready,
+      offline:
+        !setup &&
+        !line.online &&
+        line.state !== "finished" &&
+        line.state !== "out",
+      state,
+      label:
+        !setup || line.state === "out"
+          ? line.label
+          : ready
+            ? "Ready"
+            : "Not ready",
       zones: line.zones,
       cap: line.cap,
     };

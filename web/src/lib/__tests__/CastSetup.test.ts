@@ -1079,4 +1079,26 @@ describe("CastSetup: relay race", () => {
       );
     }
   });
+
+  // Built by hand, a scene's POV holes take the team POV pages, which follow
+  // the holder: Copy all lists one per seated team, on the plates' seats and
+  // delay, so it cuts at the handover the delayed video shows.
+  it("copies the team POV page of each seated team with Copy all", async () => {
+    const { container } = render(CastSetup, {
+      props: { race: relayRace(), onClose: () => {} },
+    });
+    const delay = container.querySelector<HTMLInputElement>(
+      'input[type="number"][max="60"]',
+    )!;
+    await fireEvent.input(delay, { target: { value: "20" } });
+    await fireEvent.click(buttonLabelled(container, "Copy all scene URLs")!);
+    const copied = vi
+      .mocked(copyToClipboard)
+      .mock.calls.at(-1)![0]
+      .split("\n")
+      .map((u) => new URL(u));
+    const povs = copied.filter((u) => u.pathname.endsWith("/pov"));
+    expect(povs.map((u) => u.searchParams.get("seat"))).toEqual(["1", "2"]);
+    expect(povs.map((u) => u.searchParams.get("delay"))).toEqual(["20", "20"]);
+  });
 });

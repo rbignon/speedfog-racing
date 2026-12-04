@@ -5,7 +5,7 @@
   import { sceneLayout } from "$lib/cast/layout";
   import { resolveSlots } from "$lib/cast/params";
   import { castRace } from "$lib/cast/race.svelte";
-  import { relaySeatCard } from "$lib/relay";
+  import { relaySeatCard, relaySeatPool } from "$lib/relay";
   import { parseDagGraph } from "$lib/dag";
   import { buildCastSplits } from "$lib/cast/splits";
   import { formatCombo } from "$lib/weapons";
@@ -27,7 +27,9 @@
   );
 
   // Live rows, seated in the order the URL asked for.
-  let seated = $derived(resolveSlots(raceStore.leaderboard, params.slots));
+  let seated = $derived(
+    resolveSlots(relaySeatPool(raceStore.leaderboard), params.slots),
+  );
   // Which POV/hero holes actually hold a runner right now, for CastPlate: a
   // field smaller than four should not pierce a hole nobody sits in,
   // including when the hero slot itself is empty.

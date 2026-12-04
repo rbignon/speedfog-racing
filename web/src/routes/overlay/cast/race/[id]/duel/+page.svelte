@@ -5,7 +5,7 @@
   import { sceneLayout } from "$lib/cast/layout";
   import { resolveSlots } from "$lib/cast/params";
   import { castRace } from "$lib/cast/race.svelte";
-  import { relaySeatCard } from "$lib/relay";
+  import { relaySeatCard, relaySeatPool } from "$lib/relay";
   import { parseDagGraph } from "$lib/dag";
   import { formatCombo } from "$lib/weapons";
   import {
@@ -29,7 +29,10 @@
   // ignored (not fed to resolveSlots, where it would still claim a runner
   // away from the auto-fill pool), the same way metro ignores seating.
   let seated = $derived(
-    resolveSlots(raceStore.leaderboard, params.slots.slice(0, 2)).slice(0, 2),
+    resolveSlots(
+      relaySeatPool(raceStore.leaderboard),
+      params.slots.slice(0, 2),
+    ).slice(0, 2),
   );
   // Which POV holes actually hold a runner right now, for CastPlate: a
   // one-runner field should not pierce a hole nobody sits in.

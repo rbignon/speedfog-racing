@@ -12,7 +12,7 @@
   import { resolveSlots } from "$lib/cast/params";
   import { castRace } from "$lib/cast/race.svelte";
   import { teamColumnRows } from "$lib/cast/teams";
-  import { coalesced, relaySeatKey } from "$lib/relay";
+  import { coalesced, relaySeatKey, relaySeatPool } from "$lib/relay";
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import CastPlate from "$lib/components/cast/CastPlate.svelte";
   import CastDesk from "$lib/components/cast/CastDesk.svelte";
@@ -24,7 +24,7 @@
   // The teams of the seats p1..p4, in seat order; an empty seat draws no
   // column.
   let teams = $derived(
-    resolveSlots(raceStore.leaderboard, params.slots).filter(
+    resolveSlots(relaySeatPool(raceStore.leaderboard), params.slots).filter(
       (row) => row !== null,
     ),
   );

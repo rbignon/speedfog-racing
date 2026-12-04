@@ -967,7 +967,11 @@ so a stray drag cannot move a source off its hole.
 
 A relay race (`docs/RELAY.md`) is cast like any race, from its race page. Its
 leaderboard rows are teams, so every scene seats teams where it seats runners,
-and a team's POV hole shows the member who plays for it now. A relay race
+and a team's POV hole shows the member who plays for it now. The scenes seat
+the teams with at least one member (`relaySeatPool` in `web/src/lib/relay.ts`),
+as the setup panel and the OBS file do: in setup the leaderboard also lists a
+team created ahead with no runner yet, which takes no seat (it would draw an
+empty card, and shift every seat after it when it drops at the start). A relay race
 cannot join an event (`admin_attach_race_to_event` refuses it), so none of
 this meets a stage: no stage-keyed URL and no match file on a relay race.
 
@@ -1070,20 +1074,25 @@ seat draws no column), 16px apart:
 | 3     | 16, 650, 1284                  | 618   |
 | 4     | 16, 492, 968, 1444             | 460   |
 
-A column heads with the team name in its color, and before the start its
-"N/M ready". Then one row per member, in the team's order (`teamColumnRows`
-in `web/src/lib/cast/teams.ts`), every row the same height in every column
-(the race's team size sets it, so rows line up across columns): the avatar
-framed in the team color, the name, a "Starts" tag on the team's first
-runner (before the start only), then the races played, the best time in the
-race's pool ("Best Chill", or "No finish yet") and the style (the dominant
-trait in its profile color, its percentile line beside it; "Not enough
-races" without one). The row ends with the member's state icon: the ready
-check or the hourglass before the start, then the holder's torch in the
-team color, the hourglass, the checkered flag or the no-entry sign, over
-the member's zones and the team's quota. Before the start a team short of
-members fills its missing rows with dashed "Open spot" rows. Four columns
-fold each row: a smaller avatar and name, the style on a line of its own.
+A column heads with the team name in its color, and before the start its "N/M
+ready". Then one row per member, in the team's order (`teamColumnRows` in
+`web/src/lib/cast/teams.ts`), every row the same height in every column (the
+race's team size sets it, so rows line up across columns): the avatar framed
+in the team color, the name, a "Starts" tag on the team's first runner (before
+the start only), then the races played, the best time in the race's pool
+("Best Chill", or "No finish yet") and the style (the dominant trait in its
+profile color, its percentile line beside it; "Not enough races" without one).
+The row ends with the member's state icon: before the start the ready check or
+the hourglass: ready is a member whose mod reported ready and is connected now
+(the status alone stays "ready" after the game is closed; the relay `ready`
+flag, loaded at the Roundtable Hold to take the baton, only exists once the
+race runs), and the header's count follows it; once the race runs, the
+holder's torch in the team color, the hourglass, the checkered flag or the
+no-entry sign, over the member's zones and the team's quota, and a red dot
+before the name of a member still in play whose mod is disconnected. Before
+the start a team short of members fills its missing rows with dashed "Open
+spot" rows. Four columns fold each row: a smaller avatar and name, the style
+on a line of its own.
 
 The page reads the roster on load, and again when a seated team lists a
 member the roster does not (a runner who joined since), a burst of joins
@@ -1116,8 +1125,10 @@ On a relay race (`relay_team_size` set) the panel's hole dropdowns list the
 teams with at least one member, by name, their value the team's seat key;
 the auto options name the team each silent hole seats (`relayRaceSeats`), and
 a pick shifts the auto holes after it as for runners. A "Teams" pill opens the
-scene list, and "Copy all scene URLs" includes the Teams scene's URL. The
-match download never shows on a relay race, which is never in a stage.
+scene list, and "Copy all scene URLs" includes the Teams scene's URL, then
+each seated team's POV page (seat, pins and delay as the scene URLs), for a
+collection built by hand. The match download never shows on a relay race,
+which is never in a stage.
 
 ### The OBS collection on a relay race
 
@@ -1177,7 +1188,10 @@ a collection of your own), build each scene yourself:
 3. Add the video sources it needs (webcam captures for the cam holes,
    captured Twitch POVs for the runner holes, a capture of your own browser
    for the browser scene's hole) anywhere in the scene, below where the
-   Browser Source will sit in the source list.
+   Browser Source will sit in the source list. On a relay race a POV hole
+   takes its team's POV page instead (the `/pov?seat=n` lines of "Copy all
+   scene URLs"), as a 1280x720 Browser Source with "Control audio via OBS"
+   on: it follows the team's holder, where a captured channel would not.
 4. Open the setup panel's "Open with position guides" link (or add
    `guides=1` to the scene URL yourself) in a browser window, and resize or
    reposition each video source in OBS until it lines up with its outline
