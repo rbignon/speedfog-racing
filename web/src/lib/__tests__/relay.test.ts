@@ -15,6 +15,7 @@ import {
   relaySizeFloor,
   relayChoiceFor,
   relayHolderLine,
+  relayPathHistory,
   relayMemberLabel,
   relayMemberState,
   relayRunnerNames,
@@ -826,5 +827,90 @@ describe("relaySharedZones", () => {
     expect(relaySharedZones(retake, names)).toEqual([]);
     expect(relaySharedZones([{ node_id: "a", igt_ms: 0 }], names)).toEqual([]);
     expect(relaySharedZones(null, names)).toEqual([]);
+  });
+});
+
+describe("relayPathHistory", () => {
+  const steps = (history: readonly { node_id: string; type?: string }[]) =>
+    history.map((e) => `${e.node_id}:${e.type}`);
+
+  it("puts the team back at the restart zone when the giver had moved away", () => {
+    // The giver reached the Roundtable Hold (the start node) just before the
+    // flip; the receiver then re-entered the restart zone.
+    const history = [
+      { node_id: "s", igt_ms: 0, type: "spawn", runner_id: "r1" },
+      {
+        node_id: "x",
+        igt_ms: 5000,
+        type: "fog",
+        runner_id: "r1",
+        relay_takes: [{ runner_id: "r2", igt_ms: 9000 }],
+      },
+      { node_id: "s", igt_ms: 8000, type: "backtrack", runner_id: "r1" },
+      { node_id: "x", igt_ms: 9100, type: "fog", runner_id: "r2" },
+      { node_id: "y", igt_ms: 12000, type: "fog", runner_id: "r2" },
+    ];
+    expect(steps(relayPathHistory(history))).toEqual([
+      "s:spawn",
+      "x:fog",
+      "s:backtrack",
+      "x:backtrack",
+      "x:fog",
+      "y:fog",
+    ]);
+  });
+
+  it("restarts at the spawn before any gate, ahead of the receiver's first zone", () => {
+    const history = [
+      { node_id: "s", igt_ms: 0, type: "spawn", runner_id: "r1" },
+      { node_id: "t", igt_ms: 3000, type: "backtrack", runner_id: "r1" },
+      { node_id: "y", igt_ms: 9000, type: "fog", runner_id: "r2" },
+    ];
+    expect(steps(relayPathHistory(history))).toEqual([
+      "s:spawn",
+      "t:backtrack",
+      "s:backtrack",
+      "y:fog",
+    ]);
+  });
+
+  it("restarts at the giver's last gate, not at a zone the receiver backtracked to", () => {
+    const history = [
+      { node_id: "x", igt_ms: 0, type: "fog", runner_id: "r1" },
+      { node_id: "s", igt_ms: 1000, type: "backtrack", runner_id: "r1" },
+      { node_id: "x", igt_ms: 2000, type: "fog", runner_id: "r2" },
+      { node_id: "p", igt_ms: 3000, type: "backtrack", runner_id: "r2" },
+      { node_id: "y", igt_ms: 4000, type: "fog", runner_id: "r1" },
+    ];
+    expect(steps(relayPathHistory(history))).toEqual([
+      "x:fog",
+      "s:backtrack",
+      "x:backtrack",
+      "x:fog",
+      "p:backtrack",
+      "x:backtrack",
+      "y:fog",
+    ]);
+  });
+
+  it("hands back the history itself when every take finds the team in place", () => {
+    const reentry = [
+      { node_id: "x", igt_ms: 0, type: "fog", runner_id: "r1" },
+      { node_id: "x", igt_ms: 1000, type: "fog", runner_id: "r2" },
+      { node_id: "y", igt_ms: 2000, type: "fog", runner_id: "r1" },
+    ];
+    expect(relayPathHistory(reentry)).toBe(reentry);
+  });
+
+  it("leaves a history without runners alone, a solo one included", () => {
+    // No runner, no take: a backtrack then a gate stays a path to bridge.
+    const solo = [
+      { node_id: "x", igt_ms: 0, type: "fog" },
+      { node_id: "s", igt_ms: 1000, type: "backtrack" },
+      { node_id: "y", igt_ms: 2000, type: "fog" },
+    ];
+    expect(relayPathHistory(solo)).toBe(solo);
+    const empty: { node_id: string; igt_ms: number }[] = [];
+    expect(relayPathHistory(empty)).toBe(empty);
   });
 });

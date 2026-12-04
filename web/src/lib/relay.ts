@@ -442,3 +442,43 @@ export function relaySharedZones(
   }
   return out;
 }
+
+/** A team's history as the map draws its path. A take warps the new holder
+ * to the restart zone, the node of the last non-backtrack entry (as the server
+ * picks it), wherever the team stood: when the entry before the first one of
+ * a new runner is elsewhere (a giver who reached the Roundtable Hold before
+ * the flip), a backtrack entry of the restart zone goes in between, so the
+ * path jumps back there instead of bridging a fog path from where the giver
+ * stood. That relies on the caller keeping the type of the first entry of a
+ * run of one node, as the map's dedup loops do: the inserted backtrack, not
+ * the receiver's re-entry fog after it. The history itself when nothing goes
+ * in (one without runners, a solo one included). A runner taking their own
+ * baton back is not seen. */
+export function relayPathHistory(
+  history: readonly ZoneHistoryEntry[],
+): readonly ZoneHistoryEntry[] {
+  let out: ZoneHistoryEntry[] | null = null;
+  let restart: ZoneHistoryEntry | undefined;
+  let prev: ZoneHistoryEntry | undefined;
+  for (let i = 0; i < history.length; i++) {
+    const entry = history[i];
+    if (
+      restart !== undefined &&
+      prev?.runner_id &&
+      entry.runner_id &&
+      entry.runner_id !== prev.runner_id &&
+      prev.node_id !== restart.node_id
+    ) {
+      out ??= history.slice(0, i);
+      out.push({
+        node_id: restart.node_id,
+        igt_ms: entry.igt_ms,
+        type: "backtrack",
+      });
+    }
+    out?.push(entry);
+    if (entry.type !== "backtrack") restart = entry;
+    prev = entry;
+  }
+  return out ?? history;
+}

@@ -20,6 +20,7 @@
     buildPlayerWaypoints,
   } from "./parallel";
   import type { DirectedAdjacency } from "./parallel";
+  import { relayPathHistory } from "$lib/relay";
   import {
     computeNodeVisibility,
     filterVisibleNodes,
@@ -142,7 +143,7 @@
 
     const deduped: string[] = [];
     const dedupedTypes: (string | undefined)[] = [];
-    for (const entry of me.zone_history) {
+    for (const entry of relayPathHistory(me.zone_history)) {
       const nid = entry.node_id;
       if (deduped.length === 0 || deduped[deduped.length - 1] !== nid) {
         if (nodeById.has(nid)) {

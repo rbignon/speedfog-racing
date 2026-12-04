@@ -56,7 +56,7 @@
     parseNodeLayers,
   } from "./popupData";
   import type { NodePopupData } from "./popupData";
-  import { relayNames, relaySharedZones } from "$lib/relay";
+  import { relayNames, relayPathHistory, relaySharedZones } from "$lib/relay";
 
   interface Props {
     graphJson: Record<string, unknown>;
@@ -444,7 +444,7 @@
 
       const deduped: string[] = [];
       const dedupedTypes: (string | undefined)[] = [];
-      for (const entry of p.zone_history) {
+      for (const entry of relayPathHistory(p.zone_history)) {
         const nid = entry.node_id;
         if (deduped.length === 0 || deduped[deduped.length - 1] !== nid) {
           if (nodeMap.has(nid)) {
@@ -750,7 +750,7 @@
       const visited = visitedByParticipant.get(p.id) ?? new Set<string>();
 
       // Take last TRAIL_LENGTH+1 zone entries, dedup consecutive same-node
-      const recent = p.zone_history.slice(-TRAIL_LENGTH - 1);
+      const recent = relayPathHistory(p.zone_history).slice(-TRAIL_LENGTH - 1);
       const deduped: { node_id: string; type?: string }[] = [];
       for (const entry of recent) {
         if (
