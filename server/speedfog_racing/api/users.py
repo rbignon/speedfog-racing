@@ -27,12 +27,10 @@ from speedfog_racing.models import (
     Race,
     RaceStatus,
     RelayTeam,
-    RunMode,
     Seed,
     TrainingSession,
     TrainingSessionStatus,
     User,
-    counts_for_community_stats,
 )
 from speedfog_racing.rewards.catalog import BADGES
 from speedfog_racing.schemas import (
@@ -62,6 +60,10 @@ from speedfog_racing.services.stats_service import MIN_RACES_FOR_TRAITS
 from speedfog_racing.services.user_stats_service import (
     compute_weekly_series,
     count_played_runs,
+    pool_race_run,
+    pool_training_run,
+    shows_traits,
+    trait_race,
 )
 
 router = APIRouter()
@@ -210,16 +212,7 @@ async def get_user_pool_stats(
         .select_from(Participant)
         .join(Race, Participant.race_id == Race.id)
         .join(Seed, Race.seed_id == Seed.id)
-        .where(
-            Participant.user_id == user_id,
-            # Daily Seeds count like any race of their pool: a blind run on
-            # an unplayed seed, timed the same way.
-            counts_for_community_stats(),
-            or_(
-                Participant.status == ParticipantStatus.FINISHED,
-                (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
-            ),
-        )
+        .where(Participant.user_id == user_id, pool_race_run())
         .group_by(Seed.pool_name)
     )
     race_stats = {
@@ -243,17 +236,7 @@ async def get_user_pool_stats(
         )
         .select_from(TrainingSession)
         .join(Seed, TrainingSession.seed_id == Seed.id)
-        .where(
-            TrainingSession.user_id == user_id,
-            # Ranked solo (Speedrun, Set Seed) is not practice: it belongs to
-            # the speedrun boards, like ranked races stay out of the race side.
-            TrainingSession.mode == RunMode.NORMAL,
-            or_(
-                TrainingSession.status == TrainingSessionStatus.FINISHED,
-                (TrainingSession.status == TrainingSessionStatus.ABANDONED)
-                & (TrainingSession.igt_ms > 0),
-            ),
-        )
+        .where(TrainingSession.user_id == user_id, pool_training_run())
         .group_by(Seed.pool_name)
     )
     training_stats = {}
@@ -570,41 +553,25 @@ async def get_user_traits(
             select(func.count())
             .select_from(Participant)
             .join(Race, Participant.race_id == Race.id)
-            .where(
-                Participant.user_id == user.id,
-                Participant.status == ParticipantStatus.FINISHED,
-                counts_for_community_stats(),
-            )
+            .where(Participant.user_id == user.id, trait_race())
         )
     ).scalar() or 0
 
     scores_detail = None
     dominant_trait = None
     dominant_description = None
-    if scores and finished_races >= MIN_RACES_FOR_TRAITS:
-        has_nonzero = any(
-            [
-                scores.rusher,
-                scores.cautious,
-                scores.resilient,
-                scores.rage_quitter,
-                scores.explorer,
-                scores.pathfinder,
-                scores.boss_slayer,
-            ]
+    if scores and shows_traits(scores, finished_races):
+        dominant_trait = scores.dominant_trait
+        dominant_description = scores.dominant_description
+        scores_detail = TraitScoresDetail(
+            rusher=scores.rusher,
+            cautious=scores.cautious,
+            resilient=scores.resilient,
+            rage_quitter=scores.rage_quitter,
+            explorer=scores.explorer,
+            pathfinder=scores.pathfinder,
+            boss_slayer=scores.boss_slayer,
         )
-        if has_nonzero:
-            dominant_trait = scores.dominant_trait
-            dominant_description = scores.dominant_description
-            scores_detail = TraitScoresDetail(
-                rusher=scores.rusher,
-                cautious=scores.cautious,
-                resilient=scores.resilient,
-                rage_quitter=scores.rage_quitter,
-                explorer=scores.explorer,
-                pathfinder=scores.pathfinder,
-                boss_slayer=scores.boss_slayer,
-            )
 
     return UserTraitsResponse(
         dominant_trait=dominant_trait,

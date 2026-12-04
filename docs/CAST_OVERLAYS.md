@@ -1017,6 +1017,31 @@ switch. Twitch announced in 2023 that it may turn embed autoplay off for a
 whole domain where the embed is not "a substantive or meaningful component"
 of the page, without publishing criteria: a risk to watch in production.
 
+### The Teams scene
+
+The teams scene (`/overlay/cast/race/<id>/teams`) presents the seated teams'
+rosters, mostly before the start: what each runner has played, so a caster
+can talk about who starts and who the team keeps for later.
+
+Its level data comes from `GET /api/races/<id>/relay-roster` (public, 404 on
+a solo race), one row per member (`RelayRosterMember`), the same figures a
+profile shows:
+
+- `race_count`: races played (`count_played_runs`, counted for the whole
+  field in one query by `count_played_races`);
+- `pool_best_ms` and `pool_runs`: the best finished IGT and the runs in the
+  race's pool, races and training merged (`pool_bests`, the profile's pool
+  stats rule: `pool_race_run` and `pool_training_run` in
+  `services/user_stats_service.py`, a training seed `training_<pool>` merged
+  onto its pool); `null` best without a finish there;
+- `trait` and `trait_description`: the profile's dominant trait and its
+  percentile line ("Top 10% among 40 players"), `null` below the race floor
+  or with no score (`dominant_traits`, `shows_traits`).
+
+The query count does not grow with the field. The figures are the members'
+history: the relay race itself is in none of them (relay races stay out of
+the pool and trait figures).
+
 ### The setup panel on a relay race
 
 On a relay race (`relay_team_size` set) the panel's hole dropdowns list the

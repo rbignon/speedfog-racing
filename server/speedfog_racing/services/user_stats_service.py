@@ -2,23 +2,28 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from speedfog_racing.models import (
     Participant,
     ParticipantStatus,
+    PlayerTraitScores,
     Race,
+    RunMode,
     TrainingSession,
     TrainingSessionStatus,
     User,
+    counts_for_community_stats,
 )
 from speedfog_racing.schemas import UserStatsWeekly
 from speedfog_racing.services.daily_streak_service import qualifies_for_streak_sql
+from speedfog_racing.services.stats_service import MIN_RACES_FOR_TRAITS
 
 MAX_WEEKS = 52
 
@@ -48,19 +53,7 @@ async def count_played_runs(db: AsyncSession, user_id: UUID) -> PlayedRunCounts:
     so a profile can never display ``best_streak`` above ``daily_count``.
     Training sessions count unless cancelled (the player never started).
     """
-    played = or_(
-        Participant.status == ParticipantStatus.FINISHED,
-        (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
-    )
-    took_part = or_(Race.relay_team_size.is_(None), Participant.relay_validated.is_(True))
-    race_count = (
-        await db.execute(
-            select(func.count())
-            .select_from(Participant)
-            .join(Race, Race.id == Participant.race_id)
-            .where(Participant.user_id == user_id, played, took_part, Race.daily_date.is_(None))
-        )
-    ).scalar_one()
+    race_count = (await count_played_races(db, [user_id]))[user_id]
     daily_count = (
         await db.execute(
             select(func.count())
@@ -84,6 +77,81 @@ async def count_played_runs(db: AsyncSession, user_id: UUID) -> PlayedRunCounts:
         )
     ).scalar_one()
     return PlayedRunCounts(race_count, daily_count, training_count)
+
+
+async def count_played_races(db: AsyncSession, user_ids: Collection[UUID]) -> dict[UUID, int]:
+    """The ``race_count`` of ``count_played_runs`` for several users in one
+    query; a user with none maps to 0."""
+    if not user_ids:
+        return {}
+    played = or_(
+        Participant.status == ParticipantStatus.FINISHED,
+        (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
+    )
+    took_part = or_(Race.relay_team_size.is_(None), Participant.relay_validated.is_(True))
+    rows = await db.execute(
+        select(Participant.user_id, func.count())
+        .select_from(Participant)
+        .join(Race, Race.id == Participant.race_id)
+        .where(Participant.user_id.in_(user_ids), played, took_part, Race.daily_date.is_(None))
+        .group_by(Participant.user_id)
+    )
+    counts: dict[UUID, int] = {user_id: count for user_id, count in rows.tuples().all()}
+    return {user_id: counts.get(user_id, 0) for user_id in user_ids}
+
+
+def pool_race_run() -> ColumnElement[bool]:
+    """The race participations a pool's stats count (joined to ``Race``): blind
+    play (``counts_for_community_stats``), finished or abandoned with some IGT.
+    Times only come from the finished ones (an abandoned time is incomplete)."""
+    return and_(
+        # Daily Seeds count like any race of their pool: a blind run on an
+        # unplayed seed, timed the same way.
+        counts_for_community_stats(),
+        or_(
+            Participant.status == ParticipantStatus.FINISHED,
+            (Participant.status == ParticipantStatus.ABANDONED) & (Participant.igt_ms > 0),
+        ),
+    )
+
+
+def pool_training_run() -> ColumnElement[bool]:
+    """The training sessions a pool's stats count: Normal mode, finished or
+    abandoned with some IGT. Ranked solo (Speedrun, Set Seed) is not practice:
+    it belongs to the speedrun boards, like ranked races stay out of the race
+    side."""
+    return and_(
+        TrainingSession.mode == RunMode.NORMAL,
+        or_(
+            TrainingSession.status == TrainingSessionStatus.FINISHED,
+            (TrainingSession.status == TrainingSessionStatus.ABANDONED)
+            & (TrainingSession.igt_ms > 0),
+        ),
+    )
+
+
+def trait_race() -> ColumnElement[bool]:
+    """The finished races a trait needs (joined to ``Race``): at least
+    ``MIN_RACES_FOR_TRAITS`` of them before any trait shows."""
+    return and_(Participant.status == ParticipantStatus.FINISHED, counts_for_community_stats())
+
+
+def shows_traits(scores: PlayerTraitScores | None, finished_races: int) -> bool:
+    """Whether a user's trait scores are shown: enough finished races
+    (``trait_race``) and at least one non-zero score."""
+    if scores is None or finished_races < MIN_RACES_FOR_TRAITS:
+        return False
+    return any(
+        [
+            scores.rusher,
+            scores.cautious,
+            scores.resilient,
+            scores.rage_quitter,
+            scores.explorer,
+            scores.pathfinder,
+            scores.boss_slayer,
+        ]
+    )
 
 
 def _iso_week_floor(dt: datetime) -> datetime:

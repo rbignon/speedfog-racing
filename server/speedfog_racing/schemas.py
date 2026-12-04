@@ -182,6 +182,31 @@ class UpdateRaceRequest(BaseModel):
     custom_rules: str | None = Field(default=None, max_length=1000)
 
 
+class RelayRosterMember(BaseModel):
+    """A relay race member's level data, for the cast's Teams scene: what the
+    runner has played, not how the run is going."""
+
+    participant_id: UUID
+    relay_team_id: UUID
+    user: "UserResponse"
+    # Races played (``count_played_runs``'s race_count).
+    race_count: int
+    # Best finished IGT in the race's pool, races and training merged (the
+    # profile's pool stats rule); None without a finish there.
+    pool_best_ms: int | None
+    pool_runs: int
+    # The profile's dominant trait, None below the race floor.
+    trait: str | None
+    trait_description: str | None
+
+
+class RelayRosterResponse(BaseModel):
+    """Every member of a relay race with their level data."""
+
+    pool_name: str | None
+    members: list[RelayRosterMember]
+
+
 class RelayTeamChoice(BaseModel):
     """The team a runner enters on a relay race: an existing one, or a new one."""
 

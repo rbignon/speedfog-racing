@@ -31,11 +31,13 @@ from speedfog_racing.schemas import (
     CreateRelayTeamRequest,
     MoveToRelayTeamRequest,
     RaceDetailResponse,
+    RelayRosterResponse,
     RelayTeamChoice,
     UpdateRelayTeamRequest,
 )
 from speedfog_racing.services.calendar_sync import add_calendar_participant
 from speedfog_racing.services.relay import default_team_name, leaderboard_entries
+from speedfog_racing.services.relay_roster import relay_roster
 from speedfog_racing.websocket import broadcast_race_state_update
 from speedfog_racing.websocket.race.manager import manager
 from speedfog_racing.websocket.schemas import persist_system_chat
@@ -290,6 +292,19 @@ async def _after_join(race: Race, user: User, line: str) -> None:
     if race.is_public and race.scheduled_at:
         task = asyncio.create_task(add_calendar_participant(race.id, user.twitch_username))
         task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+
+
+@router.get("/{race_id}/relay-roster", response_model=RelayRosterResponse)
+async def get_relay_roster(
+    race_id: UUID, db: AsyncSession = Depends(get_db)
+) -> RelayRosterResponse:
+    """Every member of a relay race with their level data (races played, best
+    in the race's pool, dominant trait): the cast's Teams scene. Public, as the
+    profiles it reads from are."""
+    race = await db.get(Race, race_id)
+    if race is None or race.relay_team_size is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Relay race not found")
+    return await relay_roster(db, race)
 
 
 @router.post("/{race_id}/relay-teams", response_model=RaceDetailResponse)
