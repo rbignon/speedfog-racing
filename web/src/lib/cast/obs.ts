@@ -14,7 +14,7 @@ import {
   type Rect,
 } from "./layout";
 import { EMPTY_SEAT } from "./params";
-import { buildCastUrl, type CastUrlOpts } from "./urls";
+import { buildCastUrl, buildTeamPovUrl, type CastUrlOpts } from "./urls";
 
 /** A seated runner: Twitch login and display name. */
 export interface ObsRunner {
@@ -42,7 +42,16 @@ export interface ObsExportInput {
    * file names its scenes alike whoever races. Sources keep the runners'
    * names. */
   positionNames?: boolean;
+  /** A relay race: the seats are teams (`username` is the team's seat key),
+   * each POV source is the team POV page of its seat, which follows the
+   * team's holder, and a Teams scene opens the race scenes. */
+  relay?: boolean;
 }
+
+/** The size of a team POV page's Browser Source: above Twitch's 400x300
+ * embed minimum even where OBS shrinks it into the focus scene's 320x180
+ * holes. */
+const TEAM_POV_SIZE = { w: 1280, h: 720 } as const;
 
 /** A duel scene's two runners, and the POV numbers its name gives them
  * under `positionNames`: their seats up to four runners; above four, 1 and
@@ -207,6 +216,7 @@ function browser(
   name: string,
   url: string,
   plate: boolean,
+  size: { w: number; h: number } = CANVAS,
 ): Obj {
   return source(
     collection,
@@ -214,8 +224,8 @@ function browser(
     "browser_source",
     {
       url,
-      width: CANVAS.w,
-      height: CANVAS.h,
+      width: size.w,
+      height: size.h,
       reroute_audio: true,
     },
     {
@@ -239,6 +249,7 @@ export function buildObsCollection(
     url,
     includeEvening,
     positionNames = false,
+    relay = false,
   } = input;
   const duels = duelPairs(seats, fieldSize, duelSeats);
 
@@ -269,6 +280,16 @@ export function buildObsCollection(
   const slotsOf = (list: (ObsRunner | null)[]) =>
     list.map((s) => s?.username ?? EMPTY_SEAT);
 
+  /** A seated team's POV page: its seat among the four, every seat named so
+   * it seats the same team as the plates, and their delay. */
+  const teamPovUrl = (team: ObsRunner) =>
+    buildTeamPovUrl(origin, {
+      raceId: url.raceId ?? "",
+      seat: seats.findIndex((s) => s?.username === team.username) + 1,
+      slots: slotsOf(seats),
+      delayS: url.delayS,
+    });
+
   /**
    * One cast scene: Audio at the bottom, an item per pierced hole, the plate
    * on top. `holders` gives the runner under POV hole n.
@@ -295,7 +316,11 @@ export function buildObsCollection(
         holeSource = `POV ${label(runner)}`;
         if (!povs.has(runner.username)) {
           povs.add(runner.username);
-          add(browser(C, holeSource, twitchPlayerUrl(runner.username), false));
+          add(
+            relay
+              ? browser(C, holeSource, teamPovUrl(runner), false, TEAM_POV_SIZE)
+              : browser(C, holeSource, twitchPlayerUrl(runner.username), false),
+          );
         }
       }
       items.push(item(C, items.length + 1, holeSource, hole));
@@ -313,6 +338,11 @@ export function buildObsCollection(
     castScene("Talk", "talk", { ...url }, [], []);
     castScene("Pause", "pause", { ...url }, [], []);
     castScene("End", "end", { ...url }, [], []);
+  }
+  // The teams are presented before the start: their scene opens the race
+  // scenes. It pierces no POV hole.
+  if (relay) {
+    castScene("Teams", "teams", { ...url, slots: slotsOf(seats) }, [], []);
   }
   castScene(
     "Quad",

@@ -4,6 +4,7 @@ import {
   duelHoleSeats,
   obsFileName,
   raceSeats,
+  relayRaceSeats,
   stageFieldSettled,
   stageFieldSize,
   stageSeats,
@@ -204,5 +205,51 @@ describe("obsFileName", () => {
         ),
       ).toBe("speedfog-race-1234abcd.json");
     }
+  });
+});
+
+describe("relayRaceSeats", () => {
+  const team = (id: string, name: string, colorIndex: number, members = 1) => ({
+    id: `${id}-0000-4000-8000-000000000000`,
+    name,
+    color_index: colorIndex,
+    placeholder: members === 0,
+    first_runner_id: members ? `${id}-p1` : null,
+    member_ids: Array.from({ length: members }, (_, i) => `${id}-p${i + 1}`),
+    status: "registered",
+  });
+  const relayRace = (teams: ReturnType<typeof team>[]) =>
+    race({ relay_team_size: 3, relay_teams: teams } as Partial<RaceDetail>);
+  const names = (seats: (ObsRunner | null)[]) =>
+    seats.map((s) => s?.name ?? null);
+
+  it("seats the teams in creation order, skipping an empty one", () => {
+    const seats = relayRaceSeats(
+      relayRace([
+        team("cccccccc", "Gamma", 2),
+        team("aaaaaaaa", "Alpha", 0),
+        team("eeeeeeee", "Empty", 1, 0),
+      ]),
+      [null, null, null, null],
+    );
+    expect(names(seats)).toEqual(["Alpha", "Gamma", null, null]);
+    expect(seats[0]?.username).toBe("team-aaaaaaaa");
+  });
+
+  it("honours a pin by the team's seat key", () => {
+    const seats = relayRaceSeats(
+      relayRace([team("aaaaaaaa", "Alpha", 0), team("bbbbbbbb", "Beta", 1)]),
+      ["team-bbbbbbbb", null, null, null],
+    );
+    expect(names(seats)).toEqual(["Beta", "Alpha", null, null]);
+  });
+
+  it("seats four teams at most", () => {
+    const six = ["a", "b", "c", "d", "e", "f"].map((k, i) =>
+      team(k.repeat(8), k.toUpperCase(), i),
+    );
+    expect(
+      names(relayRaceSeats(relayRace(six), [null, null, null, null])),
+    ).toEqual(["A", "B", "C", "D"]);
   });
 });

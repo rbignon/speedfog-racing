@@ -446,3 +446,79 @@ describe("duelPairs", () => {
     expect(logins(duelPairs(seat(4), 6))).toEqual(["alice-bob"]);
   });
 });
+
+describe("buildObsCollection: relay race", () => {
+  const team = (key: string, name: string) => runner(`team-${key}`, name);
+  const teams = [
+    team("aaaaaaaa", "Alpha"),
+    team("bbbbbbbb", "Beta"),
+    team("cccccccc", "Gamma"),
+    team("dddddddd", "Delta"),
+  ];
+  const relay = () =>
+    buildObsCollection(
+      input({ seats: teams, fieldSize: 4, relay: true, includeEvening: false }),
+    );
+  const povSources = (c: Obj) =>
+    sourcesOf(c).filter(
+      (s) => s.id === "browser_source" && s.name.startsWith("POV "),
+    );
+  const sourceUnder = (c: Obj, scene: Obj, holeId: string) => {
+    const hole = sceneLayout("duel").holes.find((h) => h.id === holeId)!;
+    const it = scene.settings.items.find(
+      (i: Obj) => i.pos.x === hole.x && i.pos.y === hole.y,
+    );
+    return sourcesOf(c).find((s) => s.uuid === it.source_uuid)!;
+  };
+
+  it("opens the race scenes on the teams scene", () => {
+    const names = scenesOf(relay()).map((s) => s.name);
+    expect(names.slice(0, 6)).toEqual([
+      "Teams",
+      "Quad",
+      "Focus: Alpha",
+      "Focus: Beta",
+      "Focus: Gamma",
+      "Focus: Delta",
+    ]);
+    expect(names.filter((n) => n.startsWith("Duel: "))).toHaveLength(6);
+    expect(names).toContain("Metro");
+    expect(names).toContain("Browser");
+  });
+
+  it("gives each seat one 1280x720 POV source on the team POV page", () => {
+    const povs = povSources(relay());
+    expect(povs).toHaveLength(4);
+    const seats = povs.map((s) => {
+      expect(s.settings.width).toBe(1280);
+      expect(s.settings.height).toBe(720);
+      const u = new URL(s.settings.url);
+      expect(u.pathname).toBe("/overlay/cast/race/r1/pov");
+      expect(u.searchParams.get("delay")).toBe("5");
+      return u.searchParams.get("seat");
+    });
+    expect(seats.sort()).toEqual(["1", "2", "3", "4"]);
+  });
+
+  it("seats a duel's second hole with its own team's POV", () => {
+    const c = relay();
+    const duel = scenesOf(c).find((s) => s.name === "Duel: Alpha vs Gamma")!;
+    const pov = sourceUnder(c, duel, "pov2");
+    expect(new URL(pov.settings.url).searchParams.get("seat")).toBe("3");
+    const items: Obj[] = duel.settings.items;
+    const plate = sourcesOf(c).find(
+      (s) => s.uuid === items[items.length - 1].source_uuid,
+    )!;
+    expect(new URL(plate.settings.url).searchParams.get("p2")).toBe(
+      "team-cccccccc",
+    );
+  });
+
+  it("keeps a solo race on the runners' Twitch players", () => {
+    const c = buildObsCollection(input({ includeEvening: false }));
+    for (const s of povSources(c)) {
+      expect(s.settings.url).toMatch(/^https:\/\/player\.twitch\.tv\//);
+    }
+    expect(scenesOf(c).map((s) => s.name)).not.toContain("Teams");
+  });
+});

@@ -7,6 +7,7 @@ import type { EventFieldSlot, RaceDetail, User } from "$lib/api";
 import { NO_RUNNER } from "$lib/events";
 import type { ObsRunner } from "./obs";
 import { resolveSlots } from "./params";
+import { relaySeatKey } from "$lib/relay";
 
 /** The talk scene's stage a race attached to an event names in its slot
  * (`<stage>:<n>`, a showcase's key the same way). A qualifier slot
@@ -36,6 +37,23 @@ export function raceSeats(
     color_index: p.color_index,
     runner: runnerOf(p.user),
   }));
+  return resolveSlots(pool, pins).map((p) => p?.runner ?? null);
+}
+
+/** A relay race's seats: its teams with at least one member, seated like
+ * runners (`resolveSlots`: the pins by the team's seat key, then the others
+ * in creation order, `color_index`). */
+export function relayRaceSeats(
+  race: RaceDetail,
+  pins: (string | null)[],
+): (ObsRunner | null)[] {
+  const pool = race.relay_teams
+    .filter((t) => t.member_ids.length > 0)
+    .map((t) => ({
+      twitch_username: relaySeatKey(t.id),
+      color_index: t.color_index,
+      runner: { username: relaySeatKey(t.id), name: t.name },
+    }));
   return resolveSlots(pool, pins).map((p) => p?.runner ?? null);
 }
 

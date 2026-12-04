@@ -1018,6 +1018,28 @@ switch. Twitch announced in 2023 that it may turn embed autoplay off for a
 whole domain where the embed is not "a substantive or meaningful component"
 of the page, without publishing criteria: a risk to watch in production.
 
+### The OBS collection on a relay race
+
+The race file of a relay race (`buildObsCollection` with `relay`) seats teams
+(`relayRaceSeats` in `web/src/lib/cast/obs-export.ts`: the teams with at least
+one member, pins by the team's seat key `team-<first 8 characters of its id>`,
+the others in creation order), at most four. It differs from a solo race's in
+two ways:
+
+- **One POV source per seat**, named after its team ("POV Alpha"): a Browser
+  Source at 1280x720 on the team POV page of that seat (`buildTeamPovUrl`,
+  every seat and the delay as on the plates), shared by every scene showing
+  that team. 1280x720 keeps the page above Twitch's 400x300 minimum where
+  OBS shrinks it into the focus scene's 320x180 holes. Audio as for any POV:
+  muted on import, in the mixer.
+- **A Teams scene opens the race scenes** (after the evening scenes when the
+  file has them), since it is shown before the start. It pierces no POV hole.
+
+Every seat is written out as on any race file, so a duel's plate names the
+right teams (a "Duel: Alpha vs Gamma" plate names Gamma in `p2`, and the
+source under its second hole is Gamma's). A caster downloads the file again
+once the teams change.
+
 ## Setting up in OBS
 
 1. On the race page, as one of its casters, open Cast Setup.
