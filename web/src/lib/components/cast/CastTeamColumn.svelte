@@ -37,6 +37,9 @@
   const HEAD_H = 78;
   /** Below this width (four columns) the trait takes a line of its own. */
   const COMPACT_W = 560;
+  /** Below this row height (six members) a row tightens: a smaller avatar
+   * and name, the trait and its percentile line on one line. */
+  const DENSE_H = 124;
 
   let slots = $derived(Math.max(teamSize, rows.length));
   let rowH = $derived(Math.floor((rect.h - HEAD_H) / Math.max(1, slots)));
@@ -46,6 +49,7 @@
 <div
   class="col"
   class:compact={rect.w < COMPACT_W}
+  class:dense={rowH < DENSE_H}
   style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px; --c: {color}; --rh: {rowH}px;"
 >
   <div class="head">
@@ -76,25 +80,27 @@
           {#if row.starts}<span class="starts">Starts</span>{/if}
         </div>
         <div class="stats">
-          <div>
+          <div class="cell">
             <div class="k">Races</div>
             <div class="v">{row.raceCount ?? ""}</div>
           </div>
-          <div>
+          <div class="cell">
             <div class="k">Best{poolName ? ` ${poolName}` : ""}</div>
             <div class="v" class:none={row.best === "No finish yet"}>
               {row.best ?? ""}
             </div>
           </div>
-          <div class="style">
+          <div class="cell style">
             <div class="k">Style</div>
             {#if trait}
-              <div class="trait" style="color: {trait.color};">
-                {trait.label}
+              <div class="tline">
+                <span class="trait" style="color: {trait.color};"
+                  >{trait.label}</span
+                >
+                {#if row.traitDescription}
+                  <span class="tdesc">{row.traitDescription}</span>
+                {/if}
               </div>
-              {#if row.traitDescription}
-                <div class="tdesc">{row.traitDescription}</div>
-              {/if}
             {:else if row.raceCount !== null}
               <div class="v none">Not enough races</div>
             {/if}
@@ -248,14 +254,26 @@
     background: var(--c);
   }
 
+  /* The best time's track takes its label's width ("Best Hardcore Boss
+   * Shuffle") while the style keeps room; a label longer than its track
+   * ends in an ellipsis rather than running into the next. */
   .stats {
     display: grid;
-    grid-template-columns: 70px 120px minmax(0, 1fr);
-    column-gap: 14px;
+    grid-template-columns: minmax(70px, auto) minmax(120px, max-content) minmax(
+        150px,
+        1fr
+      );
+    column-gap: 16px;
     margin-top: 10px;
   }
 
-  .style {
+  .cell {
+    min-width: 0;
+  }
+
+  .tline {
+    display: flex;
+    flex-direction: column;
     min-width: 0;
   }
 
@@ -282,24 +300,76 @@
   }
 
   .compact .stats {
-    grid-template-columns: 70px minmax(0, 1fr);
+    grid-template-columns: minmax(70px, auto) minmax(0, 1fr);
     row-gap: 6px;
     margin-top: 6px;
   }
 
   .compact .style {
     grid-column: 1 / -1;
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
   }
 
   .compact .style .k {
     display: none;
   }
 
+  .compact .tline,
+  .dense .tline {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 10px;
+  }
+
   .compact .trait {
     font-size: 22px;
+  }
+
+  .dense .row {
+    grid-template-columns: 64px 1fr auto;
+  }
+
+  .dense .av,
+  .dense .open i {
+    width: 64px;
+    height: 64px;
+  }
+
+  .dense .pname {
+    font-size: 28px;
+  }
+
+  .dense .stats {
+    margin-top: 4px;
+  }
+
+  .dense .k {
+    font-size: 15px;
+  }
+
+  .compact.dense .row {
+    grid-template-columns: 56px 1fr auto;
+  }
+
+  .compact.dense .av,
+  .compact.dense .open i {
+    width: 56px;
+    height: 56px;
+  }
+
+  .compact.dense .pname {
+    font-size: 26px;
+  }
+
+  .compact.dense .stats {
+    row-gap: 4px;
+  }
+
+  .compact.dense .v {
+    font-size: 22px;
+  }
+
+  .compact.dense .trait {
+    font-size: 20px;
   }
 
   .k {
@@ -310,6 +380,8 @@
     text-transform: uppercase;
     color: var(--color-text-secondary);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .v {
@@ -328,6 +400,7 @@
   }
 
   .trait {
+    flex: none;
     font-family: var(--font-display);
     font-size: 25px;
     font-weight: 600;
@@ -336,6 +409,7 @@
   }
 
   .tdesc {
+    min-width: 0;
     font-size: 15px;
     color: var(--color-text-secondary);
     white-space: nowrap;

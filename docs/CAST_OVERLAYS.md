@@ -1092,7 +1092,10 @@ no-entry sign, over the member's zones and the team's quota, and a red dot
 before the name of a member still in play whose mod is disconnected. Before
 the start a team short of members fills its missing rows with dashed "Open
 spot" rows. Four columns fold each row: a smaller avatar and name, the style
-on a line of its own.
+on a line of its own. Six members tighten each row (under 124px): a smaller
+avatar and name, the trait and its percentile line side by side. The best
+time's label takes its full width ("Best Hardcore Boss Shuffle") while the
+style keeps room, and ends in an ellipsis past it.
 
 The page reads the roster on load, and again when a seated team lists a
 member the roster does not (a runner who joined since), a burst of joins
