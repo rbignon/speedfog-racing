@@ -2946,6 +2946,25 @@ mod tests {
     }
 
     #[test]
+    fn relay_info_reads_the_zone_boss_and_none_from_a_1_20_server() {
+        let parse = |json: &str| {
+            let msg: ServerMessage =
+                serde_json::from_str(&format!(r#"{{"type":"relay_update","relay":{json}}}"#))
+                    .unwrap();
+            let ServerMessage::RelayUpdate { relay } = msg else {
+                panic!()
+            };
+            relay
+        };
+        assert_eq!(parse(RELAY_INFO).zone_boss, None);
+        let new = parse(&RELAY_INFO.replace(
+            r#""token_bits":24}"#,
+            r#""token_bits":24},"zone_boss":"Ralva the Great Red Bear""#,
+        ));
+        assert_eq!(new.zone_boss.as_deref(), Some("Ralva the Great Red Bear"));
+    }
+
+    #[test]
     fn relay_info_tolerates_unknowns_and_missing_member_flags() {
         let json = RELAY_INFO
             .replace(r#""role":"waiting""#, r#""role":"captain","new_field":1"#)
