@@ -662,6 +662,20 @@ class RelayModHandler(RaceModHandler):
                 holder.status = ParticipantStatus.PLAYING
         self._stamp_runner(entity)
 
+    def _is_shared_entrance_duplicate(
+        self, history: list[dict[str, Any]], node_id: str, igt: int
+    ) -> bool:
+        """Only this runner's own arrival can be repeated. A take hands the
+        team's IGT over, so a receiver re-entering the restart zone lands within
+        the window of the entry it restarts when the baton moved right after a
+        gate: an entry another runner wrote, or one a take was recorded on since
+        (``relay_takes``, the giver taking its own baton back), is a new
+        arrival, which gets its entry and its zone_update."""
+        last = history[-1] if history else {}
+        if last.get("runner_id") != str(self._participant_id) or last.get("relay_takes"):
+            return False
+        return super()._is_shared_entrance_duplicate(history, node_id, igt)
+
     def _on_fog_gate(  # type: ignore[override]
         self, entity: RelayTeam, flag_id: int, node_id: str, graph_json: dict[str, Any]
     ) -> None:

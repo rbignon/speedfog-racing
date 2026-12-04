@@ -343,13 +343,21 @@ then goes back to them.
   the mod holds every progress message until it sends `relay_taken`). A re-entry
   entry may or may not follow: on landing the receiver usually re-fires the restart
   zone's entry fog flag, so the server appends a second "fog" entry of the same node
-  stamped with the receiver (some takes show none). Histories written before the take
-  record still name both runners through those re-entry entries, which is why the
-  popup, the map badges and the layer comparison show runners on beta races (the
-  comparison infers each swap from the receiver's first entry, see "Holders" in
-  `LAYER_COMPARISON.md`). Spectators get a `zone_history` snapshot for the team's id,
-  before the leaderboard broadcast. No entry of the zone (a history that does not
-  hold it) records nothing.
+  stamped with the receiver (some takes show none), and the receiver gets that
+  zone's `zone_update` (its name and exits on the overlay). Histories written before
+  the take record still name both runners through those re-entry entries, which is
+  why the popup, the map badges and the layer comparison show runners on beta races
+  (the comparison infers each swap from the receiver's first entry, see "Holders" in
+  `LAYER_COMPARISON.md`). The take hands the team's IGT over, so a baton passed
+  right after a gate brings the receiver back within the 1 s that folds a shared
+  entrance's flags into one arrival (`SHARED_ENTRANCE_DEDUP_MS`): the relay handler
+  folds a flag only into the runner's own last entry with no take recorded on it
+  (`RelayModHandler._is_shared_entrance_duplicate`), so a giver taking its own baton
+  back makes a new arrival too. Beta races predate that rule: there, such a take
+  left the receiver without `zone_update` or re-entry entry, their play (deaths,
+  weapons, boss kill) landing on the giver's entry. Spectators get a `zone_history`
+  snapshot for the team's id, before the leaderboard broadcast. No entry of the zone
+  (a history that does not hold it) records nothing.
   When the record is the only write (an on-time take), a failed commit is logged and
   rolled back, and the handoff ends anyway: nothing essential was lost, and an awaited
   take would hold the receiver's progress back until the timer freed the baton.

@@ -1065,7 +1065,7 @@ class BaseModHandler(BaseHandler, Generic[T]):
                 # check compares to history[-1] rather than the time-proximate entry,
                 # so the replay would be accepted as a fresh visit with the original
                 # (now-stale) igt_ms. See also is_shared_entrance_duplicate.
-                if is_shared_entrance_duplicate(old_history, node_id, igt):
+                if self._is_shared_entrance_duplicate(old_history, node_id, igt):
                     if message_id is not None:
                         await self._send_event_flag_ack(message_id)
                     return
@@ -1446,6 +1446,15 @@ class BaseModHandler(BaseHandler, Generic[T]):
         recorded value holds (no time refund). Override to also track
         last_igt_change_at (race)."""
         entity.igt_ms = max(entity.igt_ms, igt_ms)
+
+    def _is_shared_entrance_duplicate(
+        self, history: list[dict[str, Any]], node_id: str, igt: int
+    ) -> bool:
+        """Whether a fog flag repeats the arrival the history's last entry
+        records (``is_shared_entrance_duplicate``): acknowledged, then dropped
+        with no entry and no zone_update. Override when another arrival may
+        land in that window (relay)."""
+        return is_shared_entrance_duplicate(history, node_id, igt)
 
     def _on_fog_gate(
         self, entity: T, flag_id: int, node_id: str, graph_json: dict[str, Any]

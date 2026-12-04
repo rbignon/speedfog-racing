@@ -246,6 +246,48 @@ def test_a_late_take_is_recorded_too(monkeypatch, relay_race, mods):
     assert entry["relay_takes"] == [{"runner_id": target.participant_id, "igt_ms": team.igt_ms}]
 
 
+def _reenter(mod: RelayModClient, igt_ms: int) -> list[str]:
+    """The taker lands in the restart zone and its game raises the zone's entry
+    fog flag twice (a shared entrance's flags resolve to one node): the nodes of
+    the zone_updates it got back."""
+    mod.send_event_flag(FOG_FLAG, igt_ms=igt_ms, message_id=101)
+    mod.send_event_flag(FOG_FLAG, igt_ms=igt_ms, message_id=102)
+    barrier(mod)
+    return [m["node_id"] for m in mod.skipped if m["type"] == "zone_update"]
+
+
+def test_a_take_right_after_a_gate_is_an_arrival_of_the_receiver(relay_race, mods):
+    # The take hands the team's IGT over: the receiver re-enters the zone the
+    # giver entered 400 ms of IGT before the handoff, inside the window that
+    # folds a shared entrance's flags into one arrival.
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(giver, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    _taken(target, _hand_off(giver, target, igt_ms=20_400))
+
+    assert _reenter(target, 20_450) == [BOSS_NODE]
+    entries = [e for e in load_team(relay_race).zone_history if e["node_id"] == BOSS_NODE]
+    assert [e["runner_id"] for e in entries] == [giver.participant_id, target.participant_id]
+
+
+def test_a_quick_self_retake_is_an_arrival_too(monkeypatch, relay_race, mods):
+    # The giver takes its own baton back once freed: the entry it re-enters is
+    # its own, but the take between makes the re-entry a new arrival.
+    monkeypatch.setattr(relay_ws, "RELAY_TAKE_TIMEOUT_S", 0.05)
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(giver, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    _hand_off(giver, target, igt_ms=20_400)  # the target never answers
+    giver.receive_until("relay_update", lambda m: m["relay"]["baton_free_in_s"] == 0)
+    _set_ready(giver)
+    giver.send({"type": "relay_take_request"})
+    _taken(giver, giver.receive_until("relay_take"))
+
+    assert _reenter(giver, 20_450) == [BOSS_NODE]
+    entries = [e for e in load_team(relay_race).zone_history if e["node_id"] == BOSS_NODE]
+    assert [e["runner_id"] for e in entries] == [giver.participant_id] * 2
+
+
 def test_handoff_before_any_gate_warps_to_the_chapel(relay_race, mods):
     holder, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
     _make_receiver(target)
@@ -1136,6 +1178,21 @@ def test_an_on_time_take_whose_record_failed_still_ends_the_handoff(monkeypatch,
         "holder"
     )
     assert not _live_take_timers()
+
+
+def test_a_quick_take_whose_record_failed_is_an_arrival_still(monkeypatch, relay_race, mods):
+    # No take on the giver's entry to tell the re-entry is new: its runner does.
+    giver, target = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _gate(giver, FOG_FLAG, 20_000, 1)
+    _make_receiver(target)
+    take = _hand_off(giver, target, igt_ms=20_400)
+    armed = _fail_the_next_team_commit(monkeypatch)
+    _taken(target, take)
+    assert not armed
+
+    assert _reenter(target, 20_450) == [BOSS_NODE]
+    entries = [e for e in load_team(relay_race).zone_history if e["node_id"] == BOSS_NODE]
+    assert [e["runner_id"] for e in entries] == [giver.participant_id, target.participant_id]
 
 
 def test_a_flip_that_fails_tells_the_giver_it_still_holds_the_baton(monkeypatch, relay_race, mods):
