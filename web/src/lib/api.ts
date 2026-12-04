@@ -1021,6 +1021,36 @@ export async function fetchRace(
   return handleResponse<RaceDetail>(response);
 }
 
+/** A relay race member's level data (`GET /races/{id}/relay-roster`): the
+ * figures their profile shows, for the cast's Teams scene. */
+export interface RelayRosterMember {
+  participant_id: string;
+  relay_team_id: string;
+  user: User;
+  race_count: number;
+  /** Best finished IGT in the race's pool, races and training merged. */
+  pool_best_ms: number | null;
+  pool_runs: number;
+  trait: string | null;
+  trait_description: string | null;
+}
+
+export interface RelayRoster {
+  pool_name: string | null;
+  members: RelayRosterMember[];
+}
+
+/** Every member of a relay race with their level data. */
+export async function fetchRelayRoster(
+  raceId: string,
+  customFetch: typeof fetch = fetch,
+): Promise<RelayRoster> {
+  const response = await customFetch(
+    `${API_BASE}/races/${raceId}/relay-roster`,
+  );
+  return handleResponse<RelayRoster>(response);
+}
+
 /**
  * Fetch pool statistics (available/consumed seeds per pool).
  */

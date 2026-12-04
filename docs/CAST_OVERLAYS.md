@@ -1052,6 +1052,37 @@ The teams scene (`/overlay/cast/race/<id>/teams`) presents the seated teams'
 rosters, mostly before the start: what each runner has played, so a caster
 can talk about who starts and who the team keeps for later.
 
+It keeps the full desk with its cam holes and splits the main area into one
+column per seated team (`p1..p4` seat them as on the other scenes, an empty
+seat draws no column), 16px apart:
+
+| Teams | Columns (x, at y 16, 736 tall) | Width |
+| ----- | ------------------------------ | ----- |
+| 2     | 16, 968                        | 936   |
+| 3     | 16, 650, 1284                  | 618   |
+| 4     | 16, 492, 968, 1444             | 460   |
+
+A column heads with the team name in its color, and before the start its
+"N/M ready". Then one row per member, in the team's order (`teamColumnRows`
+in `web/src/lib/cast/teams.ts`), every row the same height in every column
+(the race's team size sets it, so rows line up across columns): the avatar
+framed in the team color, the name, a "Starts" tag on the team's first
+runner (before the start only), then the races played, the best time in the
+race's pool ("Best Chill", or "No finish yet") and the style (the dominant
+trait in its profile color, its percentile line beside it; "Not enough
+races" without one). The row ends with the member's state icon: the ready
+check or the hourglass before the start, then the holder's torch in the
+team color, the hourglass, the checkered flag or the no-entry sign, over
+the member's zones and the team's quota. Before the start a team short of
+members fills its missing rows with dashed "Open spot" rows. Four columns
+fold each row: a smaller avatar and name, the style on a line of its own.
+
+The page reads the roster on load, and again when a seated team lists a
+member the roster does not (a runner who joined since), a burst of joins
+folded into one read (`coalesced`); a member with no figures yet shows their
+name alone. Each team's first runner comes from the REST race, read again
+when the teams change (`castRace`).
+
 Its level data comes from `GET /api/races/<id>/relay-roster` (public, 404 on
 a solo race), one row per member (`RelayRosterMember`), the same figures a
 profile shows:
