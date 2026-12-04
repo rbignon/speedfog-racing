@@ -1,5 +1,6 @@
 """Layer computation from seed graph data."""
 
+from collections.abc import Mapping
 from typing import Any
 
 # Stands in for an unvisited destination's name in zone_update, so the
@@ -36,6 +37,20 @@ def get_display_name_for_node(node_id: str | None, graph_json: dict[str, Any] | 
         if isinstance(name, str) and name:
             return name
     return node_id
+
+
+def boss_names(node: Mapping[str, Any]) -> list[str]:
+    """The boss(es) actually fought in a graph node, one entry per arena phase:
+    its ``randomized_bosses``, else its ``boss_name``, else none."""
+    randomized = node.get("randomized_bosses")
+    bosses = (
+        [b for b in randomized if isinstance(b, str) and b] if isinstance(randomized, list) else []
+    )
+    if not bosses:
+        boss_name = node.get("boss_name")
+        if isinstance(boss_name, str) and boss_name:
+            bosses = [boss_name]
+    return bosses
 
 
 def get_start_node(graph_json: dict[str, Any]) -> str | None:
@@ -132,16 +147,7 @@ def compute_zone_update(
             # Actual boss(es) behind this gate, one entry per arena phase.
             # Consumed by translate_zone_update(), which translates each
             # name and replaces ``to_name`` with the ", "-joined result.
-            randomized = to_node.get("randomized_bosses")
-            bosses = (
-                [b for b in randomized if isinstance(b, str) and b]
-                if isinstance(randomized, list)
-                else []
-            )
-            if not bosses:
-                boss_name = to_node.get("boss_name")
-                if isinstance(boss_name, str) and boss_name:
-                    bosses = [boss_name]
+            bosses = boss_names(to_node)
             if bosses:
                 ex["to_bosses"] = bosses
         if from_zone_label:

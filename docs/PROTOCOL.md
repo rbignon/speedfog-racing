@@ -124,7 +124,7 @@ Daily Seeds are regular `Race` rows with `daily_date IS NOT NULL`; the underlyin
 ## Protocol Version
 
 The mod-server wire protocol carries its own version, independent from
-release numbers. Current: **1.20**. It is defined in
+release numbers. Current: **1.21**. It is defined in
 `server/speedfog_racing/websocket/schemas.py` (`PROTOCOL_VERSION`) and
 `mod/src/core/protocol.rs` (`PROTOCOL_VERSION`), which must stay identical.
 
@@ -136,6 +136,7 @@ Bump rules:
 
 Version history:
 
+- **1.21** - `RelayInfo.zone_boss`: the boss(es) of the zone `zone_name` names when it is a boss node (boss arena, major boss, final boss), named as a discovered exit names one (its `randomized_bosses`, else its `boss_name`, joined with ", "), null for any other zone. The mod's waiting line reads "<holder> is at <boss>" with it. A compatible addition: a relay race still accepts a 1.19 mod (`RELAY_MIN_PROTOCOL` stays 1.19), which ignores the field, and a mod reads it absent (a server older than 1.21) as null.
 - **1.20** - relay boss music (graph.json 4.20): `RelayInfo.music_flags` (to a waiting member still in the race while the team's holder fights a boss the seed has music for, the flags its mod keeps raised: the theme's flag, then the heat flags of the fight's phase) and `RelayInfo.music_watch_flags` (to that holder, the boss's heat-up flags its mod reads), both empty by default; mod to server `status_update.boss_phase`, how many of those heat-up flags the holder's mod reads raised. A compatible addition: a relay race still accepts a 1.19 mod (`RELAY_MIN_PROTOCOL` stays 1.19), which ignores the two lists and never sends `boss_phase`.
 - **1.19** - relay races: `auth_ok.relay` (`RelayInfo | null`, the runner's team, role and the seed's relay flags; null on any other race), server to mod `relay_update`, `relay_release`, `relay_take`, `relay_refused` and `relay_loot`, mod to server `relay_ready`, `relay_handoff_request`, `relay_take_request`, `relay_state`, `relay_taken` and `relay_bound` (see [Relay messages](#relay-messages-relay-races)). A relay race refuses a mod below 1.19 at auth; every other race keeps accepting a 1.18 mod, which never sees the fields.
 - **1.18** - the Lightning slows and shrinks: `item_effect.effect.kind` gains `lightning {speffect_id, duration_ms, scale_pct}` (to every other runner: its SpEffect row forces a slow walk, `scale_pct` the size, both for `duration_ms`); the Mini and its `scale` use are gone, `scale` stays for the Giant. A race with items refuses a mod below 1.18 at auth: a 1.17 mod drops the unknown kind, so its runner would never be hit by a Lightning.
@@ -700,6 +701,7 @@ Sent only on a relay race. `RelayInfo` is the one place a mod reads relay state:
   "holder_id": "uuid",
   "holder_online": true,
   "zone_name": "Leyndell, Royal Capital",
+  "zone_boss": null,
   "baton_free_in_s": null,
   "role": "holder",
   "gates_locked": false,
@@ -724,6 +726,7 @@ Sent only on a relay race. `RelayInfo` is the one place a mod reads relay state:
 - `team_status`: the team's participant status. `finished`, `abandoned` or `disqualified` tells the mod its race is over: it lowers its lock.
 - `holder_id`: null when the team has no holder.
 - `zone_name`: the `display_name` of the zone a taker would restart (the zone of the team's last fog gate, or the start zone before any gate), its node id when it has none, null when the graph does not know the node.
+- `zone_boss` (1.21): when that zone is a boss node (`boss_arena`, `major_boss`, `final_boss`), the boss(es) fought there, as a discovered exit names them (`randomized_bosses`, else `boss_name`, joined with ", "): "Ralva the Great Red Bear" in the arena whose `zone_name` is "Altus Plateau - Lux Ruins - Demi-Human Queen Gilika". Null for any other zone, before the team's first gate, and for a boss node that names no boss. Not translated, like `zone_name`. The mod names the holder's whereabouts with it on the waiting banner (`docs/RELAY.md`, "Overlay" under "Mod"); `zone_name` stays the place a taker restarts.
 - `role`: `holder` only for the team's holder while the baton is not free. Once the baton is free (a take nobody acknowledged), the nominal holder reads `waiting` with `baton_free_in_s: 0`, locks again, and may take the baton back like any teammate.
 - `gates_locked`: true for a holder at or over their cap.
 - `baton_free_in_s`: 0 when the baton is free (a take nobody acknowledged, or no holder), whatever the holder's connection; otherwise null while the holder is online, else the seconds before the baton can be taken (the offline wait is 60 s, counted from the holder's disconnect, from the race start for a holder not connected then (the countdown's end: 60 through the countdown), or from a server restart; the whole 60 until the absence is recorded; never above 60).

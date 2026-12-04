@@ -23,7 +23,7 @@ from speedfog_racing.services.relay import RELAY_TOKEN_MAX
 # breaking change -> major + 1 (minor resets to 0); backward-compatible
 # addition worth signalling -> minor + 1; otherwise unchanged. Keep in sync
 # with PROTOCOL_VERSION in mod/src/core/protocol.rs and docs/PROTOCOL.md.
-PROTOCOL_VERSION = "1.20"
+PROTOCOL_VERSION = "1.21"
 
 # Oldest protocol a ranked solo session (Speedrun, Set Seed mode) accepts at
 # auth: from 1.9 the mod reads and reports debug flags in a solo session
@@ -241,6 +241,9 @@ class RelayInfo(BaseModel):
     holder_online: bool
     # Display name of the zone a taker would restart, null when unknown.
     zone_name: str | None
+    # Protocol 1.21: the boss(es) of that zone when it is a boss node, named as
+    # the overlay's exits name one; null for any other zone.
+    zone_boss: str | None = None
     # Null while the holder is online; otherwise seconds before the baton can
     # be taken, 0 when it is free.
     baton_free_in_s: int | None

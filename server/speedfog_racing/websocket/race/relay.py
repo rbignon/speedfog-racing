@@ -39,7 +39,7 @@ from speedfog_racing.models import (
     RaceStatus,
     RelayTeam,
 )
-from speedfog_racing.services.layer_service import get_start_node
+from speedfog_racing.services.layer_service import boss_names, get_start_node
 from speedfog_racing.services.race_lifecycle import check_race_auto_finish
 from speedfog_racing.services.relay import (
     RELAY_REFUSAL_MESSAGES,
@@ -69,6 +69,7 @@ from speedfog_racing.services.relay import (
     team_fight,
     team_loot,
 )
+from speedfog_racing.services.stats_service import BOSS_NODE_TYPES
 from speedfog_racing.services.twitch_live import twitch_live_service
 from speedfog_racing.websocket.handler import extract_boss_flags, is_igt_plausible
 from speedfog_racing.websocket.schemas import (
@@ -162,6 +163,19 @@ def relay_zone_name(team: RelayTeam, graph_json: Mapping[str, Any] | None) -> st
     return name if isinstance(name, str) and name else node_id
 
 
+def relay_zone_boss(team: RelayTeam, graph_json: Mapping[str, Any] | None) -> str | None:
+    """The boss(es) of the zone a taker would restart (``relay_restart_node``),
+    named as the overlay names a boss node (``boss_names``, ", "-joined), when
+    that zone is a boss node. None for any other zone, or when it names no boss."""
+    node_id = relay_restart_node(team, graph_json)
+    if node_id is None or graph_json is None:
+        return None
+    node = graph_json["nodes"].get(node_id)
+    if not isinstance(node, dict) or node.get("type") not in BOSS_NODE_TYPES:
+        return None
+    return ", ".join(boss_names(node)) or None
+
+
 def relay_boss_name(node: Mapping[str, Any], node_id: str) -> str:
     """The boss a kill's announce names, for the graph node ``node_id``: its
     ``boss_name`` (the boss fought, which a swapped boss changes), else the
@@ -217,6 +231,7 @@ def build_relay_info(
         holder_id=str(team.holder_id) if team.holder_id else None,
         holder_online=holder_online,
         zone_name=relay_zone_name(team, graph_json),
+        zone_boss=relay_zone_boss(team, graph_json),
         baton_free_in_s=baton_free_in_s(team, holder_connected=holder_online, now=now),
         role="holder" if is_holder else "waiting",
         gates_locked=is_holder and me.relay_zones >= cap,

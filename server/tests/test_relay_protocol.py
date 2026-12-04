@@ -42,8 +42,49 @@ GRAPH = {
     "nodes": {
         "start_node": {"type": "start", "display_name": START_ZONE_NAME, "layer": 0},
         "node_a": {"display_name": "Leyndell, Royal Capital", "layer": 1},
+        "arena": {
+            "type": "boss_arena",
+            "display_name": "Altus Plateau - Lux Ruins - Demi-Human Queen Gilika",
+            "boss_name": "Ralva the Great Red Bear",
+            "randomized_bosses": ["Ralva the Great Red Bear"],
+            "layer": 2,
+        },
+        "major": {
+            "type": "major_boss",
+            "display_name": "Leyndell - Godfrey",
+            "boss_name": "Godfrey, First Elden Lord",
+            "layer": 3,
+        },
+        "shuffled": {
+            "type": "major_boss",
+            "display_name": "Ashen Leyndell - Hoarah Loux",
+            "boss_name": "Morgott, the Omen King",
+            "randomized_bosses": ["Regal Ancestor Spirit", "Morgott, the Omen King"],
+            "layer": 4,
+        },
+        "final": {
+            "type": "final_boss",
+            "display_name": "Malenia, Blade of Miquella",
+            "boss_name": "Malenia, Blade of Miquella",
+            "layer": 5,
+        },
+        "bare": {"type": "boss_arena", "display_name": "Ancestor Spirit", "layer": 2},
+        "dungeon": {
+            "type": "mini_dungeon",
+            "display_name": "Limgrave - Murkwater Cave",
+            "boss_name": "Patches",
+            "layer": 2,
+        },
     },
-    "event_map": {"9000000": "node_a"},
+    "event_map": {
+        "9000000": "node_a",
+        "9000001": "arena",
+        "9000002": "major",
+        "9000003": "shuffled",
+        "9000004": "final",
+        "9000005": "bare",
+        "9000006": "dungeon",
+    },
 }
 
 
@@ -220,6 +261,37 @@ def test_relay_info_names_the_zone_a_taker_restarts():
     assert _info(team, [a, b], b).zone_name == START_ZONE_NAME
     team.entry_flag_id = 1234
     assert _info(team, [a, b], b).zone_name is None
+
+
+@pytest.mark.parametrize(
+    ("entry_flag_id", "boss"),
+    [
+        # A randomized arena names the boss fought there, not the arena's own.
+        (9000001, "Ralva the Great Red Bear"),
+        (9000002, "Godfrey, First Elden Lord"),
+        # Boss shuffle: every phase, in order.
+        (9000003, "Regal Ancestor Spirit, Morgott, the Omen King"),
+        (9000004, "Malenia, Blade of Miquella"),
+        # A boss node that names no boss, a zone that is no boss node (even with
+        # a boss_name), the start before any gate, a node the graph lacks.
+        (9000005, None),
+        (9000006, None),
+        (9000000, None),
+        (None, None),
+        (1234, None),
+    ],
+)
+def test_relay_info_names_the_boss_of_a_boss_zone(entry_flag_id, boss):
+    a, b = _member("a"), _member("b")
+    team = _team(holder_id=a.id, entry_flag_id=entry_flag_id)
+    assert _info(team, [a, b], b).zone_boss == boss
+
+
+def test_a_boss_zone_keeps_its_place_name():
+    a, b = _member("a"), _member("b")
+    team = _team(holder_id=a.id, entry_flag_id=9000001)
+    info = _info(team, [a, b], b)
+    assert info.zone_name == "Altus Plateau - Lux Ruins - Demi-Human Queen Gilika"
 
 
 def test_relay_member_ready_follows_relay_ready():
