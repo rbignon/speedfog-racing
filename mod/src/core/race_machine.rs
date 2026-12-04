@@ -1814,11 +1814,26 @@ impl RaceMachine {
         relay_view::row_holder(row.status, row.relay_holder.as_deref())
     }
 
-    /// The panel reads the team's numbers (its IGT and deaths, the zone the
-    /// server names) rather than the local game's: the runner waits for the
-    /// baton in a relay being played. A take received counts as holder.
+    /// The panel reads the team's numbers (its IGT, the zone the server
+    /// names) rather than the local game's: the runner waits for the baton in
+    /// a relay being played. A take received counts as holder. The deaths are
+    /// the team's for every relay runner (`relay_panel_deaths`).
     pub fn relay_panel_is_team(&self) -> bool {
         self.relay_waiting_live()
+    }
+
+    /// The deaths the panel shows on a relay race: the team row's, whether
+    /// the runner holds the baton or waits for it, since each save counts only
+    /// its own runner's deaths (its game's counter is not the team's, so a
+    /// panel reading it would drop at each take and jump back at each
+    /// handoff). A holder's own death shows once its report comes back in the
+    /// row. `None` on any other race, whose panel reads the local game.
+    pub fn relay_panel_deaths(&self) -> Option<u32> {
+        self.relay.as_ref()?;
+        Some(
+            self.my_participant()
+                .map_or(0, |p| p.death_count.max(0) as u32),
+        )
     }
 
     /// The zone the team's holder is in, as the server names it; `None`
@@ -21104,6 +21119,28 @@ mod tests {
         let mut b = relay_machine("waiting", t0);
         update(&mut b, info, t0, 0);
         assert_eq!(b.relay_zone_name(), None);
+    }
+
+    #[test]
+    fn the_panel_deaths_are_the_teams_whoever_holds_the_baton() {
+        // Each save counts only its own runner's deaths: the holder's game
+        // does not know those its teammates made.
+        let t0 = Instant::now();
+        let mut team = test_participant("t1", "playing", 2);
+        team.death_count = 4;
+        for role in ["holder", "waiting"] {
+            let mut m = relay_machine(role, t0);
+            m.handle_message(MachineMessage::PlayerUpdate(team.clone()), t0);
+            assert_eq!(m.relay_panel_deaths(), Some(4), "{role}");
+        }
+        // The relay over: the team's final count.
+        let mut m = relay_machine("holder", t0);
+        let mut finished = test_participant("t1", "finished", 3);
+        finished.death_count = 6;
+        m.handle_message(MachineMessage::PlayerUpdate(finished), t0);
+        assert_eq!(m.relay_panel_deaths(), Some(6));
+        // Any other race: the panel reads the local game.
+        assert_eq!(running_machine(t0).relay_panel_deaths(), None);
     }
 
     #[test]

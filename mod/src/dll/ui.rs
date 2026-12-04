@@ -1565,12 +1565,10 @@ impl RaceTracker {
         buf_right.clear();
         buf_left.clear();
 
-        let deaths = if self.machine.relay_panel_is_team() {
-            // The team's count, not this game's.
-            me.map_or(0, |p| p.death_count.max(0) as u32)
-        } else {
-            self.read_deaths().unwrap_or(0)
-        };
+        let deaths = self
+            .machine
+            .relay_panel_deaths()
+            .unwrap_or_else(|| self.read_deaths().unwrap_or(0));
         write!(buf_right, "{}", deaths).ok();
         // The icon reads like a glyph of the mono count next to it:
         // digit-ish height, feet on the text baseline.
