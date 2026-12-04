@@ -3,9 +3,14 @@
   import type { WsParticipant } from "$lib/websocket";
   import { SvelteSet } from "svelte/reactivity";
   import UserLink from "./UserLink.svelte";
-  import { relayHolderLine, relayMemberLabel } from "$lib/relay";
+  import {
+    relayHolderLine,
+    relayMemberLabel,
+    relayMemberState,
+  } from "$lib/relay";
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import LiveBadge from "./LiveBadge.svelte";
+  import RelayStateIcon from "./RelayStateIcon.svelte";
   import SkullIcon from "./SkullIcon.svelte";
   import { rewards } from "$lib/stores/rewards.svelte";
   import WeaponsPopover from "./WeaponsPopover.svelte";
@@ -402,11 +407,31 @@
             {#if isUnfolded}
               <ul class="team-members">
                 {#each participant.relay_members ?? [] as member (member.participant_id)}
-                  {@const state = relayMemberLabel(
+                  {@const state = relayMemberState(
                     member,
                     participant.relay_holder_id,
                   )}
-                  <li class="team-member">
+                  {@const label = relayMemberLabel(
+                    member,
+                    participant.relay_holder_id,
+                  )}
+                  {@const settled = state === "finished" || state === "out"}
+                  <li class="team-member" class:holder={state === "playing"}>
+                    {#if mode === "running"}
+                      <!-- The member's connection while they play, wait or
+                           are ready; kept hidden for a member finished or out,
+                           so the names stay aligned. -->
+                      <span
+                        class="member-dot"
+                        class:online={member.online}
+                        class:none={settled}
+                        title={settled
+                          ? undefined
+                          : member.online
+                            ? "Mod connected"
+                            : "Mod disconnected"}
+                      ></span>
+                    {/if}
                     {#if memberUsers[member.participant_id]}
                       <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
                       <span
@@ -432,9 +457,8 @@
                         />
                       {/if}
                     {/if}
-                    <span
-                      class="member-state"
-                      class:playing={state.startsWith("playing")}>{state}</span
+                    <span class="member-state {state}" title={label}
+                      ><RelayStateIcon {state} {label} /></span
                     >
                     <span class="member-zones" title="Zones counted / cap"
                       >{member.zones}{participant.relay_cap != null
@@ -679,13 +703,60 @@
     white-space: nowrap;
   }
 
+  /* The holder's row, tinted in the team color (--player-color, set on the
+     team row), the negative margin keeping its text in line with the others. */
+  .team-member.holder {
+    background: color-mix(in srgb, var(--player-color) 16%, transparent);
+    border-radius: 4px;
+    margin: 0 -0.35rem;
+    padding: 0.1rem 0.35rem;
+  }
+
+  .team-member.holder .member-name {
+    font-weight: 700;
+  }
+
+  /* A member's connection dot, the size of the team row's; the negative
+     margin brings it as close to the name as the team row's dot is. */
+  .member-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--color-danger);
+    flex-shrink: 0;
+    align-self: center;
+    margin-right: -0.1rem;
+  }
+
+  .member-dot.online {
+    background: var(--color-success);
+  }
+
+  .member-dot.none {
+    visibility: hidden;
+  }
+
   .member-state {
-    color: var(--color-text-secondary);
+    display: inline-flex;
+    align-self: center;
     flex-shrink: 0;
   }
 
   .member-state.playing {
+    color: var(--player-color);
+  }
+
+  .member-state.waiting {
+    color: var(--color-text-disabled);
+  }
+
+  .member-state.ready,
+  .member-state.finished {
     color: var(--color-success);
+  }
+
+  .member-state.out {
+    color: var(--color-danger);
   }
 
   .member-zones {

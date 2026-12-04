@@ -329,16 +329,26 @@ export function relayMemberState(
   return "waiting";
 }
 
-/** The state as the unfolded list writes it; the holder and a waiting member
- * add ", offline" when they have no connection. */
+/** The tooltip and accessible name of a member's state icon. The connection
+ * is not part of it: the dot before the name carries it. */
 export function relayMemberLabel(
   member: RelayMember,
   holderId: string | null | undefined,
 ): string {
-  const state = relayMemberState(member, holderId);
-  const offline =
-    !member.online && (state === "playing" || state === "waiting");
-  return offline ? `${state}, offline` : state;
+  switch (relayMemberState(member, holderId)) {
+    case "playing":
+      return "Holding the baton";
+    case "waiting":
+      return "Waiting for the baton";
+    case "ready":
+      return "Ready";
+    case "finished":
+      return "Finished";
+    case "out":
+      return member.status === "disqualified"
+        ? "Out: disqualified"
+        : "Out: abandoned";
+  }
 }
 
 /** The rules line of a relay race: zones in the seed, team size, and the cap

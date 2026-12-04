@@ -293,7 +293,9 @@ describe("Leaderboard: relay team rows", () => {
     render(Leaderboard, { props: props({ onToggle }) });
     expect(screen.getByText("3/5")).toBeTruthy();
     expect(screen.getByText("5/5")).toBeTruthy();
-    expect(screen.getByText("waiting")).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Waiting for the baton" }),
+    ).toBeTruthy();
     await fireEvent.click(
       screen.getByRole("button", { name: /Red Team/, expanded: true }),
     );
@@ -420,6 +422,80 @@ describe("Leaderboard: relay team rows", () => {
     expect(
       container.querySelector(".conn-dot")!.classList.contains("offline"),
     ).toBe(false);
+  });
+
+  const withMembers = (
+    list: Record<string, unknown>[],
+    over: Record<string, unknown> = {},
+  ) =>
+    teamRow({
+      relay_members: list.map((m, i) => ({ ...members[i % 2], ...m })),
+      ...over,
+    });
+
+  it("draws one state icon per member and tints the holder's row only", () => {
+    const { container } = render(Leaderboard, { props: props() });
+    expect(screen.getByRole("img", { name: "Holding the baton" })).toBeTruthy();
+    expect(
+      screen.getByRole("img", { name: "Waiting for the baton" }),
+    ).toBeTruthy();
+    const tinted = container.querySelectorAll(".team-member.holder");
+    expect(tinted).toHaveLength(1);
+    expect(tinted[0].textContent).toContain("Kiofto");
+    expect(container.querySelector(".team-members")!.textContent).not.toMatch(
+      /playing|waiting/,
+    );
+  });
+
+  it("member dots: green online, red offline, kept hidden for out and finished", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        participants: [
+          withMembers([
+            {},
+            { online: false },
+            { participant_id: "m3", name: "Out", status: "disqualified" },
+            { participant_id: "m4", name: "Done", status: "finished" },
+          ]),
+        ],
+      }),
+    });
+    const dots = [...container.querySelectorAll(".team-member .member-dot")];
+    expect(dots).toHaveLength(4);
+    expect(dots[0].classList.contains("online")).toBe(true);
+    expect(dots[0].getAttribute("title")).toBe("Mod connected");
+    expect(dots[1].classList.contains("online")).toBe(false);
+    expect(dots[1].getAttribute("title")).toBe("Mod disconnected");
+    expect(dots[2].classList.contains("none")).toBe(true);
+    expect(dots[3].classList.contains("none")).toBe(true);
+    expect(screen.getByRole("img", { name: "Out: disqualified" })).toBeTruthy();
+  });
+
+  it("no member dot once the race is finished", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        mode: "finished",
+        participants: [
+          withMembers([{ status: "finished" }, { status: "finished" }], {
+            status: "finished",
+          }),
+        ],
+      }),
+    });
+    expect(container.querySelector(".member-dot")).toBeNull();
+    expect(screen.getAllByRole("img", { name: "Finished" })).toHaveLength(2);
+  });
+
+  it("baton free: every member waits and no row is tinted", () => {
+    const { container } = render(Leaderboard, {
+      props: props({
+        participants: [teamRow({ relay_holder: null, relay_holder_id: null })],
+      }),
+    });
+    expect(container.querySelector(".team-member.holder")).toBeNull();
+    expect(
+      screen.getAllByRole("img", { name: "Waiting for the baton" }),
+    ).toHaveLength(2);
   });
 
   it("a member's profile link opens a new tab and does not select the row", async () => {

@@ -580,20 +580,31 @@ describe("relayMemberState", () => {
 });
 
 describe("relayMemberLabel", () => {
-  it("adds offline to the holder and to a waiting member only", () => {
+  it("names the state without the connection, which the dot carries", () => {
     expect(relayMemberLabel(member({ online: false }), "a")).toBe(
-      "playing, offline",
+      "Holding the baton",
     );
     expect(
       relayMemberLabel(member({ participant_id: "b", online: false }), "a"),
-    ).toBe("waiting, offline");
+    ).toBe("Waiting for the baton");
+  });
+
+  it("tells an abandon from a disqualification", () => {
+    expect(relayMemberLabel(member({ status: "abandoned" }), "a")).toBe(
+      "Out: abandoned",
+    );
+    expect(relayMemberLabel(member({ status: "disqualified" }), "a")).toBe(
+      "Out: disqualified",
+    );
+  });
+
+  it("reads the first runner as the holder before the start, the others as ready", () => {
+    expect(relayMemberLabel(member({ status: "ready" }), "a")).toBe(
+      "Holding the baton",
+    );
     expect(
-      relayMemberLabel(
-        member({ participant_id: "b", status: "abandoned", online: false }),
-        "a",
-      ),
-    ).toBe("out");
-    expect(relayMemberLabel(member(), "a")).toBe("playing");
+      relayMemberLabel(member({ participant_id: "b", status: "ready" }), "a"),
+    ).toBe("Ready");
   });
 });
 
