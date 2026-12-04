@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { RelayTeam } from "$lib/api";
 import type { RelayMember, WsParticipant } from "$lib/websocket";
+import type { ZoneHistoryEntry } from "$lib/zone-history";
 import {
   byLiveRow,
   coalesced,
@@ -23,6 +24,9 @@ import {
   relaySharedZones,
   relayZoneRunners,
   relayRunnerRows,
+  relayLastRunnerId,
+  relaySeatKey,
+  relaySeatRunnerId,
   relayStartBlocker,
   teamChoiceOptions,
   teamSlotAction,
@@ -912,5 +916,62 @@ describe("relayPathHistory", () => {
     expect(relayPathHistory(solo)).toBe(solo);
     const empty: { node_id: string; igt_ms: number }[] = [];
     expect(relayPathHistory(empty)).toBe(empty);
+  });
+});
+
+describe("relay seats", () => {
+  const history: ZoneHistoryEntry[] = [
+    { node_id: "a", igt_ms: 0, runner_id: "p1" },
+    {
+      node_id: "b",
+      igt_ms: 10,
+      runner_id: "p1",
+      relay_takes: [{ runner_id: "p2", igt_ms: 20 }],
+    },
+  ];
+
+  it("keys a team seat the way the server names its row", () => {
+    expect(relaySeatKey("0123456789ab-cdef-0000-0000-000000000000")).toBe(
+      "team-01234567",
+    );
+  });
+
+  it("finds the last runner in play order, takes included", () => {
+    expect(relayLastRunnerId(history)).toBe("p2");
+  });
+
+  it("ignores a backtrack when finding the last runner", () => {
+    expect(
+      relayLastRunnerId([
+        ...history,
+        { node_id: "a", igt_ms: 30, runner_id: "p3", type: "backtrack" },
+      ]),
+    ).toBe("p2");
+  });
+
+  it("has no last runner without history", () => {
+    expect(relayLastRunnerId(null)).toBeNull();
+    expect(relayLastRunnerId([])).toBeNull();
+  });
+
+  const row = (holder: string | null) => ({
+    relay_holder_id: holder,
+    zone_history: history,
+  });
+
+  it("seats the holder whatever the race status", () => {
+    for (const status of ["setup", "running", "finished"]) {
+      expect(relaySeatRunnerId(row("p9"), status, "p1")).toBe("p9");
+    }
+  });
+
+  it("seats the first runner in setup", () => {
+    expect(relaySeatRunnerId(row(null), "setup", "p7")).toBe("p7");
+    expect(relaySeatRunnerId(row(null), "setup", null)).toBeNull();
+  });
+
+  it("keeps the last runner who played once nobody holds the baton", () => {
+    expect(relaySeatRunnerId(row(null), "running", "p1")).toBe("p2");
+    expect(relaySeatRunnerId(row(null), "finished", "p1")).toBe("p2");
   });
 });

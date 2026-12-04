@@ -399,6 +399,43 @@ function relaySteps(
   }
 }
 
+/** The seat key of a team: the `twitch_username` its live row carries, which
+ * the server writes as `team-` and the first 8 characters of the team id
+ * (`relay_team_to_info` in `server/speedfog_racing/websocket/race/manager.py`).
+ * The cast scenes seat rows by that key, so a seat can name a team before its
+ * live row has arrived. */
+export function relaySeatKey(teamId: string): string {
+  return `team-${teamId.slice(0, 8)}`;
+}
+
+/** The last runner of a team in play order (the walk of `relaySteps`, on
+ * ids): who played last, whether or not they still hold the baton. Null
+ * before any entry names a runner. */
+export function relayLastRunnerId(
+  history: readonly ZoneHistoryEntry[] | null | undefined,
+): string | null {
+  let last: string | null = null;
+  for (const entry of history ?? []) {
+    if (entry.type === "backtrack") continue;
+    if (entry.runner_id) last = entry.runner_id;
+    for (const take of entry.relay_takes ?? []) last = take.runner_id;
+  }
+  return last;
+}
+
+/** The member a cast seat shows for its team: the holder; in setup, the
+ * runner who starts; otherwise (a free baton, a team finished or out) the
+ * last runner who played, so the seat never goes blank between holders. */
+export function relaySeatRunnerId(
+  row: Pick<WsParticipant, "relay_holder_id" | "zone_history">,
+  raceStatus: string,
+  firstRunnerId: string | null,
+): string | null {
+  if (row.relay_holder_id) return row.relay_holder_id;
+  if (raceStatus === "setup") return firstRunnerId;
+  return relayLastRunnerId(row.zone_history);
+}
+
 /** The names of a run of holders (participant ids in play order): ids absent
  * from `names` are skipped and the repeats that leaves collapse. */
 export function relayRunnerNames(
