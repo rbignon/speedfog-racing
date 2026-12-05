@@ -75,7 +75,7 @@ describe("CastTeamBlock", () => {
         el.classList.contains("ready"),
       ),
     ).toEqual([true, false]);
-    expect(texts(container, ".rk")).toEqual([""]);
+    expect(container.querySelector(".rk")).toBeNull();
     expect(texts(container, ".time")).toEqual([""]);
     expect(container.querySelector(".quota")).toBeNull();
   });

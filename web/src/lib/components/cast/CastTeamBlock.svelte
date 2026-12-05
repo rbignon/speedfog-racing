@@ -69,7 +69,9 @@
   style:--ls={lineH / BASE_LINE_H}
 >
   <div class="head">
-    <span class="rk" class:first={rank === 1}>{rank ?? ""}</span>
+    {#if rank != null}
+      <span class="rk" class:first={rank === 1}>{rank}</span>
+    {/if}
     <span class="tname">{row.twitch_display_name || row.twitch_username}</span>
     {#if !setup}
       <span class="depth"
