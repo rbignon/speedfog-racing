@@ -58,8 +58,10 @@ export function isSlateScene(scene: string): scene is SlateSceneId {
   return (SLATE_SCENES as readonly string[]).includes(scene);
 }
 
-/** Whether a scene is about an evening rather than one race (talk and the
- * slates): its path names an event stage, never a race. */
+/** Whether a scene is about an evening rather than the race in its POV
+ * holes (talk and the slates): its path names an event stage, or a race for
+ * the race's own versions, which list its field in the band instead of the
+ * stage's races. */
 export function isEveningScene(scene: CastSceneId): boolean {
   return scene === "talk" || isSlateScene(scene);
 }
@@ -69,7 +71,8 @@ export interface SceneOptions {
   focus?: number;
   /** How many caster cams the desk shows (0, 1 or 2). */
   cams?: number;
-  /** How many team columns the teams scene draws (1 to 4). */
+  /** How many team columns the teams scene draws, or how many team blocks
+   * a race's evening band holds (1 to 4). */
   teams?: number;
 }
 
@@ -401,7 +404,7 @@ const EVE_H = CANVAS.h - M - EVE_Y;
 const RACE_CARD_W = 436;
 const TALK_SEP_X = 1388;
 
-function talkScene(cams: number): CastScene {
+function talkScene(cams: number, teams?: number): CastScene {
   const holes: CastRect[] = [];
   if (cams >= 1) {
     holes.push({
@@ -426,7 +429,7 @@ function talkScene(cams: number): CastScene {
     });
   }
   const panels: Record<string, Rect> = {
-    ...eveningPanels(),
+    ...eveningPanels(teams),
     lockup: { x: TALK_LOCK_X, y: TALK_Y, w: TALK_LOCK_W, h: TALK_CAM_H },
   };
   return { holes, panels };
@@ -434,13 +437,24 @@ function talkScene(cams: number): CastScene {
 
 /** The topline and the evening row (three race cards, the stage
  * standings), the same on talk and on every slate, so a cut between them
- * leaves both in place. */
-function eveningPanels(): Record<string, Rect> {
+ * leaves both in place. A race's own versions draw the race's field across
+ * that row instead (`field`), its teams' blocks side by side on a relay race
+ * (`band1`..`band<teams>`, the teams scene's column rule). */
+function eveningPanels(teams?: number): Record<string, Rect> {
+  const field = { x: M, y: EVE_Y, w: CANVAS.w - 2 * M, h: EVE_H };
   const panels: Record<string, Rect> = {
     topline: { x: M, y: M, w: CANVAS.w - 2 * M, h: 44 },
     separator: { x: TALK_SEP_X, y: EVE_Y, w: 1, h: EVE_H },
     standings: { x: 1420, y: EVE_Y, w: 484, h: EVE_H },
+    field,
   };
+  if (teams !== undefined) {
+    const n = Math.min(MAX_TEAM_COLUMNS, Math.max(1, Math.trunc(teams)));
+    const w = Math.floor((field.w - (n - 1) * G) / n);
+    for (let i = 0; i < n; i++) {
+      panels[`band${i + 1}`] = { ...field, x: field.x + i * (w + G), w };
+    }
+  }
   for (let i = 0; i < 3; i++) {
     panels[`race${i + 1}`] = {
       x: M + i * (RACE_CARD_W + G),
@@ -456,11 +470,11 @@ function eveningPanels(): Record<string, Rect> {
 
 /** Talk without its cams: the band they and the lockup take becomes the
  * slate's own `hero` panel, and nothing is pierced. */
-function slateScene(): CastScene {
+function slateScene(teams?: number): CastScene {
   return {
     holes: [],
     panels: {
-      ...eveningPanels(),
+      ...eveningPanels(teams),
       hero: {
         x: TALK_CAM1_X,
         y: TALK_Y,
@@ -491,11 +505,11 @@ export function sceneLayout(
     case "teams":
       return teamsScene(cams, opts.teams ?? MAX_TEAM_COLUMNS);
     case "talk":
-      return talkScene(cams);
+      return talkScene(cams, opts.teams);
     case "intro":
     case "pause":
     case "end":
-      return slateScene();
+      return slateScene(opts.teams);
   }
 }
 

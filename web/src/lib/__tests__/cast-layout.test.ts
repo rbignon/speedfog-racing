@@ -273,6 +273,37 @@ describe("slate scenes", () => {
   });
 });
 
+// The race versions of talk and the slates list the race's own field where
+// an event's carry its race cards and standings: the same band, so a cut
+// between them keeps it in place.
+describe("evening band panels", () => {
+  it("spans the event band, from the first race card to the standings' edge", () => {
+    const { panels } = sceneLayout("talk", { cams: 2 });
+    expect(panels.field.x).toBe(panels.race1.x);
+    expect(panels.field.x + panels.field.w).toBe(
+      panels.standings.x + panels.standings.w,
+    );
+    expect([panels.field.y, panels.field.h]).toEqual([
+      panels.race1.y,
+      panels.race1.h,
+    ]);
+    expect(sceneLayout("end").panels.field).toEqual(panels.field);
+  });
+
+  it("splits the band into one block per team", () => {
+    const { panels } = sceneLayout("intro", { teams: 3 });
+    expect(
+      [1, 2, 3].map((i) => [panels[`band${i}`].x, panels[`band${i}`].w]),
+    ).toEqual([
+      [16, 618],
+      [650, 618],
+      [1284, 618],
+    ]);
+    expect(panels.band4).toBeUndefined();
+    expect(sceneLayout("talk", { cams: 2 }).panels.band1).toBeUndefined();
+  });
+});
+
 describe("formatGeo", () => {
   it("prints the label, the origin and the size the way OBS asks for them", () => {
     const rect = {
