@@ -73,3 +73,69 @@ export function endHeadline(
     ),
   };
 }
+
+/** One runner, or one relay team, up front on the end slate. */
+export interface SlateHeadliner {
+  key: string;
+  name: string;
+  /** The equipped name template (`equipped_name_template_id`), null for
+   * none. */
+  templateId: string | null;
+  /** A relay team's color, for its name; null otherwise. */
+  color: string | null;
+  avatarUrl: string | null;
+  /** Points on an event stage, the finish IGT on a race. */
+  value: string;
+  /** The stage their place goes on to, on an event stage. */
+  chip: string | null;
+  /** A relay team's members, pictured under its name; empty otherwise. */
+  members: { key: string; name: string; avatarUrl: string | null }[];
+}
+
+/** The end slate's line ("Qualified", "Winner"...) and who stands under
+ * it. */
+export interface SlateEnd {
+  title: string;
+  /** The runners can still change: a "Provisional" eyebrow. */
+  provisional: boolean;
+  headliners: SlateHeadliner[];
+}
+
+/**
+ * The font size that fits a one-line title measured `measured` wide at
+ * `base` into `available`: `base` while it fits, else shrunk in proportion,
+ * never under `min` (past it, the title's ellipsis cuts it). A title not
+ * measured yet (0) keeps `base`.
+ */
+export function fitFontSize(
+  available: number,
+  measured: number,
+  base: number,
+  min: number,
+): number {
+  if (measured <= 0 || measured <= available) return base;
+  return Math.max(min, Math.floor((base * available) / measured));
+}
+
+/** An event stage's end slate (`endHeadline`): the runners going on, each
+ * with their points and the stage their place goes on to. */
+export function eventSlateEnd(
+  stage: EndStage,
+  nextLabels: (string | null)[],
+): SlateEnd {
+  const { title, provisional, runners } = endHeadline(stage, nextLabels);
+  return {
+    title,
+    provisional,
+    headliners: runners.map(({ entry, next }) => ({
+      key: entry.user.id,
+      name: entry.user.twitch_display_name || entry.user.twitch_username,
+      templateId: entry.user.equipped_name_template_id ?? null,
+      color: null,
+      avatarUrl: entry.user.twitch_avatar_url ?? null,
+      value: String(entry.points),
+      chip: next,
+      members: [],
+    })),
+  };
+}

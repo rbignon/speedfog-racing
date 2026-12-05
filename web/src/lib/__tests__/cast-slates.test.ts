@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { endHeadline, introClock } from "$lib/cast/slates";
+import { endHeadline, fitFontSize, introClock } from "$lib/cast/slates";
 import type { EventStageEntry } from "$lib/api";
 
 describe("introClock", () => {
@@ -121,5 +121,25 @@ describe("endHeadline", () => {
     );
     expect(h.runners).toEqual([]);
     expect(h.provisional).toBe(false);
+  });
+});
+
+// A race's name is often longer than an event's: the intro shrinks it to
+// its one line, down to a floor, rather than cut it at once.
+describe("fitFontSize", () => {
+  it("keeps the base size while the title fits", () => {
+    expect(fitFontSize(1888, 1500, 170, 100)).toBe(170);
+  });
+
+  it("shrinks a title too wide for its line", () => {
+    expect(fitFontSize(1888, 2832, 170, 100)).toBe(113);
+  });
+
+  it("stops at the floor, past which the title ends in an ellipsis", () => {
+    expect(fitFontSize(1888, 5000, 170, 100)).toBe(100);
+  });
+
+  it("keeps the base size when nothing was measured", () => {
+    expect(fitFontSize(0, 0, 170, 100)).toBe(170);
   });
 });
