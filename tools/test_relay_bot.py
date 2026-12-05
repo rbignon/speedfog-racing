@@ -317,6 +317,22 @@ def test_take_waits_for_the_baton_to_be_free(bot: Bot) -> None:
     assert request_take(bot) == {"type": "relay_take_request"}
 
 
+def test_take_from_an_online_holder_names_it(bot: Bot) -> None:
+    running(bot, info("waiting"))
+    assert request_take(bot) == {"type": "relay_take_request", "holder_id": MATE}
+
+
+def test_take_never_pulls_from_the_bot_itself_or_an_offline_holder(
+    bot: Bot,
+) -> None:
+    """A holder named with no wait counted is pulled only when it is an
+    online teammate: the server would refuse the rest."""
+    running(bot, info("waiting", holder_id=ME))
+    assert isinstance(request_take(bot), str)
+    running(bot, info("waiting", holder_online=False))
+    assert isinstance(request_take(bot), str)
+
+
 def test_take_counts_the_wait_down_from_the_info_received(
     bot: Bot, clock: Clock
 ) -> None:

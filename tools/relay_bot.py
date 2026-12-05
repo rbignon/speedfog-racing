@@ -29,8 +29,9 @@ A console drives the bots:
     pass BOT TO           the holder hands the baton to the teammate named TO
                           (a bot's username or a display name; every name of
                           the console ignores case)
-    take BOT              a waiting bot asks for the baton (free only after the
-                          holder was offline 60 s, or when it left the team)
+    take BOT              a waiting bot asks for the baton: pulled from an
+                          online holder, or free once the wait is over (the
+                          holder offline 60 s, or gone from the team)
     offline BOT           close BOT's socket and stay away
     online BOT            connect BOT again
     mute BOT on|off       on: BOT ignores a `relay_take`, which exercises the
@@ -145,6 +146,10 @@ class Bot:
     # carries it, but no update comes when it runs out, so it is counted down.
     baton_free_in_s: int | None = None
     info_at: float = 0.0
+    # The holder the RelayInfo names and whether it is online: a take from
+    # an online teammate pulls the baton from it (protocol 1.22).
+    holder_id: str | None = None
+    holder_online: bool = False
     members: list[dict[str, Any]] = field(default_factory=list)
     out: bool = False
     # The team's IGT at `igt_at` (a reading of `clock`): it runs from there.
@@ -184,6 +189,8 @@ def apply_info(bot: Bot, relay: dict[str, Any]) -> None:
     bot.gates_locked = relay["gates_locked"]
     bot.baton_free_in_s = relay["baton_free_in_s"]
     bot.info_at = bot.clock()
+    bot.holder_id = relay["holder_id"]
+    bot.holder_online = relay["holder_online"]
     bot.holder = relay["role"] == "holder"
     bot.token = relay.get("token")
     bot.bound = relay.get("bound", False)
@@ -335,11 +342,14 @@ def request_pass(bot: Bot, to_name: str) -> dict[str, Any] | str:
 
 
 def request_take(bot: Bot) -> dict[str, Any] | str:
-    """The take request, or why the bot cannot make it yet."""
+    """The take request, or why the bot cannot make it yet. From an online
+    teammate it names the holder (a pull); a free baton names nobody."""
     if bot.holder:
         return f"{bot.name} holds the baton"
     if bot.baton_free_in_s is None:
-        return "the holder is online: the baton is not free"
+        if bot.holder_online and bot.holder_id not in (None, bot.participant_id):
+            return {"type": "relay_take_request", "holder_id": bot.holder_id}
+        return "the baton is not free"
     left = bot.baton_free_in_s - int(bot.clock() - bot.info_at)
     if left > 0:
         return f"the baton is free in {left} s"
