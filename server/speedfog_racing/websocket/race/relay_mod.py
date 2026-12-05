@@ -174,7 +174,11 @@ class RelayModHandler(RaceModHandler):
         room = manager.get_or_create_room(self._race_id)
         await self._baton(
             request_take(
-                self.session_maker, room, self._participant_id, graph_json=self._cached_graph_json
+                self.session_maker,
+                room,
+                self._participant_id,
+                holder_id=parsed.holder_id,
+                graph_json=self._cached_graph_json,
             )
         )
 

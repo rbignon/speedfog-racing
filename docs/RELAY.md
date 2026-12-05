@@ -10,6 +10,9 @@ run, and only one of them holds the baton (plays) at a time.
   of the run.
 - A teammate who goes offline while holding the baton has 60 seconds to come
   back before the baton can be taken from them.
+- A waiting teammate may take the baton from a holder who is online, at any
+  time: the holder's state is captured as for a handoff, and the holder goes
+  back to the Roundtable Hold. The holder cannot refuse.
 - A `relay_take` request must be acknowledged within 30 seconds.
 - A `relay_release` request must be answered within 15 seconds.
 - A holder whose team's IGT has not moved for 30 minutes, and any member
@@ -248,14 +251,21 @@ stored before this shape, or sent by an older mod) reads as its graces, the rest
 ignored. A refused request gets a `relay_refused` to the asker, the first matching
 row winning (codes in `RelayRefusal`, each with its `RELAY_REFUSAL_MESSAGES` text):
 
-| Request                 | Refusals, in order                                                                                                                                                                                                                                                                                                                               |
-| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `relay_handoff_request` | Race not running, in its countdown, or team neither ready nor playing: `busy`. A handoff in flight (not expired): `busy`. Sender not the holder (`holds_baton`): `not_holder`. Target not a teammate (or the sender), out, not connected or not ready: `target_unavailable`. Not validated: `not_validated`. At or over the cap: `target_at_cap` |
-| `relay_take_request`    | The same two `busy`. Baton not free (`baton_is_free`): `holder_online`. Asker out: `target_unavailable`. Not validated: `not_validated`. Not ready: `not_ready`. At or over the cap: `at_cap`                                                                                                                                                    |
+| Request                 | Refusals, in order                                                                                                                                                                                                                                                                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `relay_handoff_request` | Race not running, in its countdown, or team neither ready nor playing: `busy`. A handoff in flight (not expired): `busy`. Sender not the holder (`holds_baton`): `not_holder`. Target not a teammate (or the sender), out, not connected or not ready: `target_unavailable`. Not validated: `not_validated`. At or over the cap: `target_at_cap`                                         |
+| `relay_take_request`    | The same two `busy`. Baton not free (`baton_is_free`) and no `holder_id`, a holder offline (its 60 s running) or the asker the holder itself: `holder_online`. Baton not free and `holder_id` not the holder: `holder_changed`. Asker out: `target_unavailable`. Not validated: `not_validated`. Not ready: `not_ready`. At or over the cap: `at_cap`. A free baton reads no `holder_id` |
 
 `receive_refusal` (`services/relay.py`) holds the member checks of both rows. The
 nominal holder of a free baton reads `waiting` and may take it like anyone; the flip
 then goes back to them.
+
+A `relay_take_request` carries `holder_id` (protocol 1.22): the holder the asker saw
+holding the baton online, or null when it saw the baton free (a 1.21 mod sends
+none). A take begun on a free baton therefore never turns into a pull: a nominal
+holder who comes back, or whose late `relay_taken` clears `baton_free`, is not
+pulled from by a hold aimed at the free baton. A pull that finds the baton free by
+then takes it as any take.
 
 - **Handoff accepted**: a handoff in phase `release` (a `PendingHandoff` in
   `RaceRoom.relay_pending`), and `relay_release {handoff_id, to_name}` to the holder.
@@ -290,6 +300,16 @@ then goes back to them.
   `igt_ms: 0`, so its first report passes the team's gate and the team plays.
 - **Take accepted**: the baton flips to the asker with the stored state (null before
   any checkpoint) and the team's `igt_ms`, the last IGT received.
+- **Pull accepted** (a take request naming the online holder, `_start_pull`): a
+  handoff in phase `release` marked `pulled` (`PendingHandoff.pulled`), giver the
+  holder, target the asker, and `relay_release {handoff_id, to_name: <asker>,
+pulled: true}` to the holder. From the holder's `relay_state` on it is a handoff.
+  A pulled release never expires by itself (`PendingHandoff.expired` reads false):
+  it blocks every other request of the team (`busy`), and a checkpoint or a request
+  never drops or replaces it. Its timer (`_pull_timeout`, `RELAY_RELEASE_TIMEOUT_S`)
+  ends it unanswered; every end that hands nothing over goes through `_end_pull`,
+  which drops it and sends the asker one `relay_refused`, unless the team no longer
+  plays. The timer keeps the room as a take's does.
 - **An absent holder with no stamp**: a take request that finds the holder's mod not
   connected and no `holder_offline_since` (the socket is gone, by a disconnect or an
   eviction, and its disconnect hook has not run yet) stamps it now, under the locks,
@@ -395,12 +415,12 @@ then goes back to them.
   comes back on another one, so its handler can exit after that one has left; the
   60 s and the 30 minutes then keep counting from the departure already stamped.
 
-| Duration | Constant                  | Meaning                                                        |
-| -------- | ------------------------- | -------------------------------------------------------------- |
-| 60 s     | `RELAY_OFFLINE_WAIT_S`    | An offline holder keeps the baton that long                    |
-| 15 s     | `RELAY_RELEASE_TIMEOUT_S` | The holder answers `relay_release` with its state              |
-| 30 s     | `RELAY_TAKE_TIMEOUT_S`    | The receiver acknowledges `relay_take`, else the baton is free |
-| 5 s      | `RELAY_TAKE_RETRY_S`      | Between two tries to free it, when the database refused one    |
+| Duration | Constant                  | Meaning                                                                                                                |
+| -------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 60 s     | `RELAY_OFFLINE_WAIT_S`    | An offline holder keeps the baton that long                                                                            |
+| 15 s     | `RELAY_RELEASE_TIMEOUT_S` | The holder answers `relay_release` with its state; a pulled release's timer then tells the asker `holder_unresponsive` |
+| 30 s     | `RELAY_TAKE_TIMEOUT_S`    | The receiver acknowledges `relay_take`, else the baton is free                                                         |
+| 5 s      | `RELAY_TAKE_RETRY_S`      | Between two tries to free it, when the database refused one                                                            |
 
 ### Where the receiver lands
 

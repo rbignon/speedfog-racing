@@ -104,6 +104,11 @@ class PendingHandoff:
     message sent, sent again when the receiver's mod reconnects before its
     ``relay_taken``. ``expires_at`` is on ``time.monotonic()``; an expired
     handoff blocks no request.
+
+    ``pulled``: a release the receiver asked for (a take from an online
+    holder). It never expires by itself: it stays in flight until its
+    ``timer`` or another end goes through ``_end_pull``, which tells the
+    receiver, so that nothing replaces or drops it unheard.
     """
 
     handoff_id: str
@@ -114,8 +119,11 @@ class PendingHandoff:
     expires_at: float
     timer: asyncio.Task[None] | None = None
     take: RelayTakeMessage | None = None
+    pulled: bool = False
 
     def expired(self, now: float) -> bool:
+        if self.pulled and self.phase == "release":
+            return False
         return now >= self.expires_at
 
 
@@ -979,18 +987,116 @@ async def store_state(
             )
 
 
+def _start_pull(
+    session_maker: async_sessionmaker[AsyncSession],
+    room: "RaceRoom",
+    team: RelayTeam,
+    asker: Participant,
+    graph: dict[str, Any],
+) -> RelayReleaseMessage:
+    """Register a pulled release, the holder's state asked for ``asker``, with
+    the timer that ends it unanswered, and return the release to send to the
+    holder. Under ``room.relay_lock``."""
+    # Local import: manager.py imports this module.
+    from speedfog_racing.websocket.race.manager import manager
+
+    pending = PendingHandoff(
+        handoff_id=uuid.uuid4().hex,
+        team_id=team.id,
+        giver_id=team.holder_id,
+        target_id=asker.id,
+        phase="release",
+        expires_at=time.monotonic() + RELAY_RELEASE_TIMEOUT_S,
+        pulled=True,
+    )
+    pending.timer = asyncio.create_task(_pull_timeout(session_maker, room, pending, graph))
+    # The room outlives its last connection while the pull runs, as for a take.
+    pending.timer.add_done_callback(lambda _: manager.drop_room_if_idle(room.race_id))
+    _set_pending(room, team.id, pending)
+    logger.info(
+        "Relay pull asked: team=%s from=%s to=%s handoff=%s",
+        team.id,
+        team.holder_id,
+        asker.id,
+        pending.handoff_id,
+    )
+    return RelayReleaseMessage(
+        handoff_id=pending.handoff_id,
+        to_name=asker.user.twitch_display_name or asker.user.twitch_username,
+        pulled=True,
+    )
+
+
+async def _end_pull(
+    room: "RaceRoom",
+    pending: PendingHandoff,
+    code: RelayRefusal,
+    *,
+    team_playing: bool,
+    from_timer: bool = False,
+) -> None:
+    """End a pulled release that hands nothing over, under ``room.relay_lock``:
+    drop it while it is still the team's (its timer cancelled, unless the timer
+    itself ends it), then tell the runner who asked, while their team still
+    plays. The one way a pull ends without a flip."""
+    if room.relay_pending.get(pending.team_id) is pending:
+        if from_timer:
+            room.relay_pending.pop(pending.team_id, None)
+        else:
+            _set_pending(room, pending.team_id, None)
+    logger.info(
+        "Relay pull ended: team=%s handoff=%s code=%s told=%s",
+        pending.team_id,
+        pending.handoff_id,
+        code,
+        team_playing,
+    )
+    if team_playing:
+        await _refuse(room, pending.target_id, code)
+
+
+async def _pull_timeout(
+    session_maker: async_sessionmaker[AsyncSession],
+    room: "RaceRoom",
+    pending: PendingHandoff,
+    graph: dict[str, Any],
+) -> None:
+    """A pulled release whose holder did not answer in time: its asker hears
+    ``holder_unresponsive`` (nothing once the team no longer plays), the holder
+    keeps the baton."""
+    await asyncio.sleep(RELAY_RELEASE_TIMEOUT_S)
+    async with room.relay_lock:
+        if room.relay_pending.get(pending.team_id) is not pending:
+            return
+        async with session_maker() as db:
+            loaded = await _locked_team(db, graph, team_id=pending.team_id)
+            playing = loaded is not None and _baton_moves(loaded[0])
+        await _end_pull(
+            room,
+            pending,
+            RelayRefusal.HOLDER_UNRESPONSIVE,
+            team_playing=playing,
+            from_timer=True,
+        )
+
+
 async def request_take(
     session_maker: async_sessionmaker[AsyncSession],
     room: "RaceRoom",
     participant_id: uuid.UUID,
     *,
+    holder_id: str | None = None,
     graph_json: dict[str, Any] | None = None,
 ) -> None:
-    """A teammate asks to take a free baton: ``relay_take`` with the last
-    stored state and the team's IGT when every check passes, else
-    ``relay_refused``. The nominal holder of a free baton may ask too."""
+    """A teammate asks for the baton: ``relay_take`` with the last stored state
+    and the team's IGT when the baton is free and every check passes; a pull
+    (``relay_release`` to the holder, marked ``pulled``) when ``holder_id``
+    names the holder, who is online; else ``relay_refused``. The nominal holder
+    of a free baton may ask too. See ``docs/RELAY.md`` ("Baton") for the order."""
     async with room.relay_lock:
         flip: _Flip | None = None
+        release: RelayReleaseMessage | None = None
+        giver_id: uuid.UUID | None = None
         stamped = False
         async with session_maker() as db:
             loaded = await _locked_team(db, graph_json, participant_id=participant_id)
@@ -1012,11 +1118,18 @@ async def request_take(
                 await db.commit()
                 stamped = True
             refusal: str | None
+            free = baton_is_free(team, holder_connected=holder_connected, now=datetime.now(UTC))
+            pull = False
             if not _baton_moves(team) or _in_flight(room, team.id):
                 refusal = RelayRefusal.BUSY
-            elif not baton_is_free(team, holder_connected=holder_connected, now=datetime.now(UTC)):
+            elif not free and (
+                holder_id is None or not holder_connected or team.holder_id == participant_id
+            ):
                 refusal = RelayRefusal.HOLDER_ONLINE
+            elif not free and holder_id != str(team.holder_id):
+                refusal = RelayRefusal.HOLDER_CHANGED
             else:
+                pull = not free
                 refusal = receive_refusal(
                     me,
                     cap=_cap(team, graph),
@@ -1024,11 +1137,17 @@ async def request_take(
                     ready=participant_id in room.relay_ready,
                     asking=True,
                 )
-            if refusal is None:
+            if refusal is None and pull:
+                release = _start_pull(session_maker, room, team, me, graph)
+                giver_id = team.holder_id
+            elif refusal is None:
                 flip = await _flip(
                     session_maker, db, room, team, me, handoff_id=uuid.uuid4().hex, graph=graph
                 )
             race_id, team_id = team.race_id, team.id
+        if release is not None and giver_id is not None:
+            await room.send_to_mod(giver_id, release.model_dump_json())
+            return
         if flip is None:
             if stamped:
                 # The wait starts now: the team's mods count it down.

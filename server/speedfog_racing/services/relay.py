@@ -82,6 +82,11 @@ class RelayRefusal(StrEnum):
     NOT_READY = "not_ready"
     NOT_VALIDATED = "not_validated"
     BUSY = "busy"
+    # Protocol 1.22: a take aimed at a holder who no longer holds the baton.
+    HOLDER_CHANGED = "holder_changed"
+    # Protocol 1.22: a take from an online holder whose mod did not hand its
+    # state over.
+    HOLDER_UNRESPONSIVE = "holder_unresponsive"
 
 
 # The message carried with each code (wire text, see docs/PROTOCOL.md).
@@ -94,6 +99,8 @@ RELAY_REFUSAL_MESSAGES: dict[RelayRefusal, str] = {
     RelayRefusal.NOT_READY: "Wait at the Roundtable Hold first",
     RelayRefusal.NOT_VALIDATED: "No fresh save was validated for this runner",
     RelayRefusal.BUSY: "The baton cannot move right now",
+    RelayRefusal.HOLDER_CHANGED: "The baton changed hands",
+    RelayRefusal.HOLDER_UNRESPONSIVE: "The holder could not hand the baton over",
 }
 
 

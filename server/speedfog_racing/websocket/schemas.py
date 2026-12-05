@@ -23,7 +23,7 @@ from speedfog_racing.services.relay import RELAY_TOKEN_MAX
 # breaking change -> major + 1 (minor resets to 0); backward-compatible
 # addition worth signalling -> minor + 1; otherwise unchanged. Keep in sync
 # with PROTOCOL_VERSION in mod/src/core/protocol.rs and docs/PROTOCOL.md.
-PROTOCOL_VERSION = "1.21"
+PROTOCOL_VERSION = "1.22"
 
 # Oldest protocol a ranked solo session (Speedrun, Set Seed mode) accepts at
 # auth: from 1.9 the mod reads and reports debug flags in a solo session
@@ -876,11 +876,14 @@ class RelayUpdateMessage(BaseModel):
 
 
 class RelayReleaseMessage(BaseModel):
-    """Server to mod (the holder): send your state, lock, go to the Roundtable Hold."""
+    """Server to mod (the holder): send your state, lock, go to the Roundtable Hold.
+    ``pulled`` (protocol 1.22): the receiver asked for the baton, the holder did
+    not offer it."""
 
     type: Literal["relay_release"] = "relay_release"
     handoff_id: str
     to_name: str
+    pulled: bool = False
 
 
 class RelayTakeMessage(BaseModel):
@@ -980,9 +983,12 @@ class RelayHandoffRequestMessage(BaseModel):
 
 
 class RelayTakeRequestMessage(BaseModel):
-    """Mod to server: a waiting runner holds F8 on a free baton."""
+    """Mod to server: a waiting runner holds F8 to take the baton. ``holder_id``
+    (protocol 1.22): the holder the runner saw holding it online, to take it
+    from them; null (or absent, before 1.22) when the runner saw it free."""
 
     type: Literal["relay_take_request"] = "relay_take_request"
+    holder_id: str | None = None
 
 
 class RelayStateMessage(BaseModel):
