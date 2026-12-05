@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { rowCapacity, planRows } from "$lib/cast/rows";
+import { bandRows, rowCapacity, planRows } from "$lib/cast/rows";
 
 describe("rowCapacity", () => {
   it("floors to a whole number of rows, never a fraction", () => {
@@ -41,5 +41,20 @@ describe("planRows", () => {
     const plan = planRows(["a", "b"], 0);
     expect(plan.visible).toEqual([]);
     expect(plan.hiddenCount).toBe(2);
+  });
+});
+
+// The evening band of a race's own talk and slates (412 tall, a 32 px title,
+// the metro's 45 px rows, at most 76): a small field shares the height, a
+// big one flows into two columns.
+describe("bandRows", () => {
+  it.each([
+    [4, { columns: 1, rowH: 76, capacity: 8 }],
+    [7, { columns: 1, rowH: 54, capacity: 8 }],
+    [8, { columns: 1, rowH: 47, capacity: 8 }],
+    [9, { columns: 2, rowH: 45, capacity: 16 }],
+    [0, { columns: 1, rowH: 76, capacity: 8 }],
+  ])("%i rows in the evening band", (count, expected) => {
+    expect(bandRows(count, 412, 32, 45, 76)).toEqual(expected);
   });
 });

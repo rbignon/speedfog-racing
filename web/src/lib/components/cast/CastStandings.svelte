@@ -5,7 +5,7 @@
   import { PLAYER_COLORS } from "$lib/dag/constants";
   import { rewards } from "$lib/stores/rewards.svelte";
   import { formatGap } from "$lib/gap";
-  import { rowCapacity, planRows } from "$lib/cast/rows";
+  import { bandRows, rowCapacity, planRows } from "$lib/cast/rows";
   import SkullIcon from "$lib/components/SkullIcon.svelte";
 
   interface Props {
@@ -29,6 +29,11 @@
     /** The race's own status: before the start the rows stand in join
      * order, the only order there is, so none is numbered. */
     raceStatus: string;
+    /** A wide, short band (the race's own talk and slates): a small field's
+     * rows share its height, a big one flows into two columns
+     * (`bandRows`), and before the start the rows show names alone, where
+     * every runner would read no death and the first layer. */
+    band?: boolean;
   }
 
   let {
@@ -38,6 +43,7 @@
     rect,
     lines = null,
     raceStatus,
+    band = false,
   }: Props = $props();
   let ranked = $derived(raceStatus !== "setup");
 
@@ -53,7 +59,25 @@
   let effectiveCapacity = $derived(
     lines != null && lines > 0 ? Math.min(capacity, lines) : capacity,
   );
-  let plan = $derived(planRows(participants, effectiveCapacity));
+  // The band's rows grow to 76px at most: two runners fill it without
+  // reading as headlines.
+  const BAND_MAX_ROW_HEIGHT = 76;
+  let bandPlan = $derived(
+    band
+      ? bandRows(
+          participants.length,
+          rect.h,
+          TITLE_RESERVE,
+          ROW_HEIGHT,
+          BAND_MAX_ROW_HEIGHT,
+        )
+      : null,
+  );
+  let scale = $derived(bandPlan ? bandPlan.rowH / ROW_HEIGHT : 1);
+  let bare = $derived(band && !ranked);
+  let plan = $derived(
+    planRows(participants, bandPlan?.capacity ?? effectiveCapacity),
+  );
 
   function displayName(p: WsParticipant): string {
     return p.twitch_display_name || p.twitch_username;
@@ -125,44 +149,59 @@
 
 <div
   class="rank"
+  class:band
+  class:two={bandPlan?.columns === 2}
   style="left: {rect.x}px; top: {rect.y}px; width: {rect.w}px; height: {rect.h}px;"
+  style:--rh={bandPlan ? `${bandPlan.rowH}px` : undefined}
+  style:--s={bandPlan ? scale : undefined}
 >
   <span class="blk-title">Standings</span>
-  {#each plan.visible as p, i (p.id)}
-    {@const color = PLAYER_COLORS[p.color_index % PLAYER_COLORS.length]}
-    {@const depth = Math.min(p.current_layer + 1, totalLayers || Infinity)}
-    <div class="rrow" style="--c: {color};">
-      <span class="rk" class:first={ranked && i === 0}
-        >{ranked ? i + 1 : ""}</span
-      >
-      <span class="dot"></span>
-      <span class="nm" style={nameStyleFor(p)}>{displayName(p)}</span>
-      <span class="rzone">{zoneLabel(p.current_zone)}</span>
-      <span class="dth"><SkullIcon size={17} />{p.death_count}</span>
-      <span class="layer"
-        >{depth}{#if totalLayers}<i>/{totalLayers}</i>{/if}</span
-      >
-      <span
-        class="gap"
-        class:ahead={p.status !== "finished" &&
-          p.gap_ms != null &&
-          p.gap_ms < 0}
-        class:behind={p.status !== "finished" &&
-          p.gap_ms != null &&
-          p.gap_ms > 0}
-        class:dnf={isOutOfRace(p.status)}
-        class:finished={p.status === "finished"}
-        >{#if p.status === "disqualified"}DQ{:else if p.status === "abandoned"}DNF{:else if p.status === "finished"}{formatIgt(
-            p.igt_ms,
-          )}{:else if p.gap_ms != null}{formatGap(p.gap_ms)}{/if}</span
-      >
-    </div>
-  {/each}
-  {#if plan.hiddenCount > 0}
-    <div class="rrow more">
-      <span class="more-text">+ {plan.hiddenCount} more</span>
-    </div>
-  {/if}
+  <div
+    class="rows"
+    style:grid-template-rows={bandPlan?.columns === 2
+      ? `repeat(${bandPlan.capacity / 2}, ${bandPlan.rowH}px)`
+      : undefined}
+  >
+    {#each plan.visible as p, i (p.id)}
+      {@const color = PLAYER_COLORS[p.color_index % PLAYER_COLORS.length]}
+      {@const depth = Math.min(p.current_layer + 1, totalLayers || Infinity)}
+      <div class="rrow" style="--c: {color};">
+        <span class="rk" class:first={ranked && i === 0}
+          >{ranked ? i + 1 : ""}</span
+        >
+        <span class="dot"></span>
+        <span class="nm" style={nameStyleFor(p)}>{displayName(p)}</span>
+        <span class="rzone">{zoneLabel(p.current_zone)}</span>
+        {#if !bare}
+          <span class="dth"
+            ><SkullIcon size={Math.round(17 * scale)} />{p.death_count}</span
+          >
+          <span class="layer"
+            >{depth}{#if totalLayers}<i>/{totalLayers}</i>{/if}</span
+          >
+        {/if}
+        <span
+          class="gap"
+          class:ahead={p.status !== "finished" &&
+            p.gap_ms != null &&
+            p.gap_ms < 0}
+          class:behind={p.status !== "finished" &&
+            p.gap_ms != null &&
+            p.gap_ms > 0}
+          class:dnf={isOutOfRace(p.status)}
+          class:finished={p.status === "finished"}
+          >{#if p.status === "disqualified"}DQ{:else if p.status === "abandoned"}DNF{:else if p.status === "finished"}{formatIgt(
+              p.igt_ms,
+            )}{:else if p.gap_ms != null}{formatGap(p.gap_ms)}{/if}</span
+        >
+      </div>
+    {/each}
+    {#if plan.hiddenCount > 0}
+      <div class="rrow more">
+        <span class="more-text">+ {plan.hiddenCount} more</span>
+      </div>
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -183,21 +222,41 @@
     color: var(--color-text-secondary);
   }
 
+  .rows {
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* Rows flow down the first column, then the second. */
+  .two .rows {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    grid-auto-flow: column;
+    column-gap: 48px;
+  }
+
+  /* The band's rows hold their border inside their height, so a field
+   * sharing the band's height ends at its bottom edge. Every size below
+   * reads the band's row height and its scale; the metro sets neither. */
+  .band .rrow {
+    box-sizing: border-box;
+  }
+
   .rrow {
     display: flex;
     align-items: center;
-    gap: 14px;
-    height: 45px;
+    gap: calc(14px * var(--s, 1));
+    height: var(--rh, 45px);
     padding: 0 4px;
     border-top: 1px solid var(--color-border);
   }
 
   .rk {
     font-family: var(--font-mono);
-    font-size: 24px;
+    font-size: calc(24px * var(--s, 1));
     font-weight: 600;
     color: var(--color-text-secondary);
-    width: 24px;
+    width: calc(24px * var(--s, 1));
     text-align: center;
     flex-shrink: 0;
   }
@@ -207,8 +266,8 @@
   }
 
   .dot {
-    width: 10px;
-    height: 10px;
+    width: calc(10px * var(--s, 1));
+    height: calc(10px * var(--s, 1));
     border-radius: 50%;
     background: var(--c);
     flex-shrink: 0;
@@ -216,10 +275,10 @@
 
   .nm {
     flex: none;
-    min-width: 210px;
+    min-width: calc(210px * var(--s, 1));
     font-family: var(--font-display);
     font-weight: 600;
-    font-size: 27px;
+    font-size: calc(27px * var(--s, 1));
     letter-spacing: 0.02em;
     display: inline-block;
     overflow: hidden;
@@ -230,7 +289,7 @@
   .rzone {
     flex: 1;
     min-width: 0;
-    font-size: 19px;
+    font-size: calc(19px * var(--s, 1));
     color: var(--color-text-secondary);
     overflow: hidden;
     text-overflow: ellipsis;
@@ -241,17 +300,17 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    min-width: 64px;
+    min-width: calc(64px * var(--s, 1));
     font-family: var(--font-mono);
-    font-size: 19px;
+    font-size: calc(19px * var(--s, 1));
     color: var(--color-text-secondary);
     flex-shrink: 0;
   }
 
   .layer {
-    min-width: 80px;
+    min-width: calc(80px * var(--s, 1));
     font-family: var(--font-mono);
-    font-size: 26px;
+    font-size: calc(26px * var(--s, 1));
     font-weight: 600;
     text-align: right;
     flex-shrink: 0;
@@ -259,14 +318,14 @@
 
   .layer i {
     font-style: normal;
-    font-size: 17px;
+    font-size: calc(17px * var(--s, 1));
     color: var(--color-text-secondary);
   }
 
   .gap {
-    min-width: 120px;
+    min-width: calc(120px * var(--s, 1));
     font-family: var(--font-mono);
-    font-size: 26px;
+    font-size: calc(26px * var(--s, 1));
     font-weight: 600;
     text-align: right;
     flex-shrink: 0;

@@ -226,3 +226,66 @@ describe("CastStandings: before the start", () => {
     expect(container.querySelector(".rk.first")).toBeNull();
   });
 });
+
+// The race's own talk and slates list the field across their bottom band
+// (1888 x 412): a small field shares the height, a big one flows into two
+// columns of the metro's rows, never past the band.
+describe("CastStandings: band", () => {
+  const band = {
+    ...baseProps,
+    rect: { x: 16, y: 652, w: 1888, h: 412 },
+    band: true,
+  };
+  function participants(n: number, over: Record<string, unknown> = {}) {
+    return Array.from({ length: n }, (_, i) =>
+      fakeParticipant({ id: `p-${i}`, twitch_username: `runner${i}`, ...over }),
+    );
+  }
+
+  it("shares the band's height among a small field, in one column", () => {
+    const { container } = render(CastStandings, {
+      props: { ...band, participants: participants(4) },
+    });
+    const panel = container.querySelector(".rank") as HTMLElement;
+    expect(panel.style.getPropertyValue("--rh")).toBe("76px");
+    expect(panel.classList.contains("two")).toBe(false);
+    expect(container.querySelectorAll(".rrow")).toHaveLength(4);
+  });
+
+  it("flows a big field into two columns, never past the band", () => {
+    const { container } = render(CastStandings, {
+      props: { ...band, participants: participants(20) },
+    });
+    const panel = container.querySelector(".rank") as HTMLElement;
+    expect(panel.classList.contains("two")).toBe(true);
+    expect(panel.style.getPropertyValue("--rh")).toBe("45px");
+    expect(container.querySelectorAll(".rrow:not(.more)")).toHaveLength(15);
+    expect(container.querySelector(".more-text")?.textContent).toBe("+ 5 more");
+  });
+
+  // Before the start every runner would read no death and the first layer.
+  it("shows names alone before the start", () => {
+    const { container } = render(CastStandings, {
+      props: {
+        ...band,
+        raceStatus: "setup",
+        participants: participants(3, { status: "ready", current_layer: 0 }),
+      },
+    });
+    expect(container.querySelectorAll(".rrow .dth")).toHaveLength(0);
+    expect(container.querySelectorAll(".rrow .layer")).toHaveLength(0);
+    expect(container.querySelectorAll(".rrow .nm")).toHaveLength(3);
+  });
+
+  it("keeps the metro's rows whole before the start", () => {
+    const { container } = render(CastStandings, {
+      props: {
+        ...baseProps,
+        raceStatus: "setup",
+        participants: participants(2, { status: "ready" }),
+      },
+    });
+    expect(container.querySelectorAll(".rrow .dth")).toHaveLength(2);
+    expect(container.querySelectorAll(".rrow .layer")).toHaveLength(2);
+  });
+});
