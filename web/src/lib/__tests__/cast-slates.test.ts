@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { endHeadline, fitFontSize, introClock } from "$lib/cast/slates";
+import {
+  endHeadline,
+  fitFontSize,
+  introClock,
+  raceSlateEnd,
+} from "$lib/cast/slates";
+import { PLAYER_COLORS } from "$lib/dag/constants";
+import type { WsParticipant } from "$lib/websocket";
 import type { EventStageEntry } from "$lib/api";
 
 describe("introClock", () => {
@@ -141,5 +148,98 @@ describe("fitFontSize", () => {
 
   it("keeps the base size when nothing was measured", () => {
     expect(fitFontSize(0, 0, 170, 100)).toBe(170);
+  });
+});
+
+function row(
+  name: string,
+  status: string,
+  over: Partial<WsParticipant> = {},
+): WsParticipant {
+  return {
+    id: name,
+    twitch_username: name,
+    twitch_display_name: name,
+    status,
+    current_zone: null,
+    current_layer: 10,
+    igt_ms: 2_749_000,
+    death_count: 0,
+    color_index: 0,
+    mod_connected: true,
+    zone_history: null,
+    equipped_name_template_id: null,
+    ...over,
+  } as WsParticipant;
+}
+
+// A race's own end slate: its winner, the first of its standings once they
+// have finished. A runner still on the course can finish under that time.
+describe("raceSlateEnd", () => {
+  const avatars = new Map([["ana", "ana.png"]]);
+
+  it("names the first finisher, provisional while the race runs", () => {
+    const end = raceSlateEnd(
+      [row("ana", "finished"), row("bob", "playing")],
+      "running",
+      avatars,
+    );
+    expect([
+      end.title,
+      end.provisional,
+      end.headliners.map((h) => [h.name, h.value, h.avatarUrl]),
+    ]).toEqual(["Winner", true, [["ana", "45:49", "ana.png"]]]);
+  });
+
+  it("is final once the race is over", () => {
+    const end = raceSlateEnd(
+      [row("ana", "finished"), row("bob", "abandoned")],
+      "finished",
+      avatars,
+    );
+    expect([end.provisional, end.headliners.length]).toEqual([false, 1]);
+  });
+
+  it("has nobody up front before a finish, nor when every runner is out", () => {
+    const running = raceSlateEnd(
+      [row("ana", "playing"), row("bob", "playing")],
+      "running",
+      avatars,
+    );
+    const allOut = raceSlateEnd(
+      [row("ana", "abandoned"), row("bob", "disqualified")],
+      "finished",
+      avatars,
+    );
+    for (const end of [running, allOut]) {
+      expect([end.provisional, end.headliners]).toEqual([false, []]);
+    }
+  });
+
+  it("presents a winning relay team with its members", () => {
+    const team = row("team-a", "finished", {
+      twitch_display_name: "Alpha",
+      color_index: 2,
+      igt_ms: 3_130_000,
+      relay_members: [
+        { participant_id: "ana", name: "ana" },
+        { participant_id: "kim", name: "kim" },
+      ] as WsParticipant["relay_members"],
+    });
+    const [h] = raceSlateEnd([team], "finished", avatars).headliners;
+    expect([
+      h.name,
+      h.color,
+      h.value,
+      h.members.map((m) => [m.name, m.avatarUrl]),
+    ]).toEqual([
+      "Alpha",
+      PLAYER_COLORS[2],
+      "52:10",
+      [
+        ["ana", "ana.png"],
+        ["kim", null],
+      ],
+    ]);
   });
 });

@@ -405,7 +405,9 @@ its date, the evening's three race slots (each a placeholder, a live race, or
 a finished one), and the stage's running standings. It seats no runners and
 carries no live race data of its own; it is pointed at an event stage rather
 than at a race, via its own path
-(`/overlay/cast/event/<slug>/<stage>/talk`).
+(`/overlay/cast/event/<slug>/<stage>/talk`). A race outside any event has a
+talk of its own, which lists the race live (see "Talk and the slates on a
+race").
 
 This is the scene a broadcast typically returns to between races (it
 opens on the intro slate, see below), so it holds the frame longest before
@@ -522,6 +524,61 @@ nothing under it but the Audio scene.
 
 The slates show no video: the event trailer was tried as a backdrop and
 beside the title, and left out because it clashed with the plate.
+
+### Talk and the slates on a race
+
+A race outside any event has the same four scenes, keyed by the race rather
+than by a stage: `/overlay/cast/race/<id>/<talk|intro|pause|end>`. They keep
+the event versions' frame (the topline, the 1888 x 552 band for the cams and
+lockup or the slate's card, the band beneath), so a cut between them leaves
+everything where it was, and the race's live feed in place of the event's
+re-read: the race layout connects to the race's WebSocket, on the URL's
+`delay`, as the race scenes do.
+
+- **Topline**: the race's name, and its scheduled start on the right (day
+  and time, in the viewer's timezone like every date on the site); nothing
+  there when it has none.
+- **Band, solo race**: the race's standings across the band
+  (`CastStandings` with `band`): up to eight runners share its height, their
+  rows growing up to 76 px with the type scaled to them; more flow into two
+  columns of the metro's 45 px rows, sixteen in all, the last one turning
+  into the metro's "+ N more" past that. Before the start the rows show names alone: no rank (as on every
+  scene), and no deaths nor depth, which would read 0 for everyone.
+- **Band, relay race**: one block per team (`CastTeamBlock`), side by side,
+  four at most (the first four of the standings), a team with no members left
+  out as on every scene. A block heads with the team's rank, name in its
+  color, depth and time (finish IGT, DNF or DQ, else its gap to the leader),
+  then lists the members as the quad's team cards do: each one's state icon,
+  the baton holder in bold under the torch, and each member's zones against
+  the quota. Before the start, the head keeps the name alone and the members
+  their names, each one's icon green once ready by the Teams scene's rule
+  (status ready and the mod connected). A few members' lines grow to fill the
+  block, up to 76 px.
+- **Talk**: the event version's cams and lockup (the co-brand from `?event=`),
+  the casters' names printed as `c1` and `c2` write them, like the race
+  scenes.
+- **Intro**: the lockup, the race's name very large (a name too long for
+  its line shrinks to fit, down to 100 px, past which it is cut with an
+  ellipsis: `fitFontSize`), its pool in gold with "Relay" beside it on a relay
+  race, and the countdown to its scheduled start (`introClock`: "Starts in
+  12:34", "Starting soon" once that time has passed). No clock on a race with
+  no scheduled start, nor once the race has started as the delayed feed shows
+  it: the band below shows it live from then on.
+- **Pause**: the event version's card, the race's name and its pool in
+  place of the event and the stage.
+- **End**: the race's name, its pool in gold and "Winner" on one line, and
+  under it the winner (`raceSlateEnd`): the first of the standings once they
+  have finished, with their avatar, name in their name template and finish
+  IGT in gold, and no chip, since nothing goes on. A "Provisional" eyebrow
+  sits above the line while the race still runs, a runner still on the course
+  able to finish under that time; before any finish, or when every runner
+  is out, the line stands alone. On a relay race the winner is the first
+  team: its name in its color, its members' avatars beneath, its IGT.
+
+The slates' card is the event versions' own (`CastSlateHero`), handed the
+race's words instead of the stage's. Its avatars come from the REST race,
+read again when the field changes (`castRace`), on a solo race as on a relay
+race, so a runner who joins after the scene was loaded is pictured too.
 
 ## URL parameters
 
@@ -731,7 +788,10 @@ milliseconds before applying it (`web/src/lib/cast/delay.ts`): a `setTimeout`
 per message, so messages sent in order still apply in order. The scene's own
 clock (`CastDesk`) reads the same delay from the URL directly, so the
 elapsed time and the countdown it shows always match what the delayed video
-is showing, not the server's real time. Talk and the slates carry no
+is showing, not the server's real time. A race's own talk and slates (see
+"Talk and the slates on a race") list the race live and carry `delay` like
+the race scenes: their band, and the intro's countdown giving way to it,
+follow the delayed video. An event stage's talk and slates carry no
 `delay` parameter: they hold no live feed, only the event they re-read every
 30 seconds, and they are meant for between races. A race ending while it is on air can therefore
 show there (a finisher's time on its card, the standings reordering) before

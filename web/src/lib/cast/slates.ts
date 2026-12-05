@@ -1,7 +1,10 @@
 /** What the intro and end slates compute from their stage. */
 
 import type { EventShowcase, EventStage, EventStageEntry } from "$lib/api";
+import { PLAYER_COLORS } from "$lib/dag/constants";
 import { formatEventDay, stageGoesOn } from "$lib/events";
+import { formatIgt } from "$lib/utils/training";
+import type { WsParticipant } from "$lib/websocket";
 import { formatStartsIn } from "./clock";
 
 export interface SlateClock {
@@ -137,5 +140,61 @@ export function eventSlateEnd(
       chip: next,
       members: [],
     })),
+  };
+}
+
+/**
+ * A race's own end slate: its winner, the first of its standings (`rows`,
+ * the live leaderboard, finishers first by in-game time) once they have
+ * finished, provisional until the race is over, since a runner still on the
+ * course can finish under that time; nobody before a finish, nor when every
+ * runner is out. A relay team stands with its members, `avatars` (participant
+ * id to Twitch avatar, from the REST race) picturing each.
+ */
+export function raceSlateEnd(
+  rows: WsParticipant[],
+  raceStatus: string,
+  avatars: ReadonlyMap<string, string | null>,
+): SlateEnd {
+  const first = rows[0];
+  const winner = first?.status === "finished" ? first : null;
+  return {
+    title: "Winner",
+    provisional: winner !== null && raceStatus !== "finished",
+    headliners: winner ? [raceHeadliner(winner, avatars)] : [],
+  };
+}
+
+function raceHeadliner(
+  row: WsParticipant,
+  avatars: ReadonlyMap<string, string | null>,
+): SlateHeadliner {
+  const name = row.twitch_display_name || row.twitch_username;
+  const value = formatIgt(row.igt_ms);
+  if (row.relay_members) {
+    return {
+      key: row.id,
+      name,
+      templateId: null,
+      color: PLAYER_COLORS[row.color_index % PLAYER_COLORS.length],
+      avatarUrl: null,
+      value,
+      chip: null,
+      members: row.relay_members.map((m) => ({
+        key: m.participant_id,
+        name: m.name,
+        avatarUrl: avatars.get(m.participant_id) ?? null,
+      })),
+    };
+  }
+  return {
+    key: row.id,
+    name,
+    templateId: row.equipped_name_template_id ?? null,
+    color: null,
+    avatarUrl: avatars.get(row.id) ?? null,
+    value,
+    chip: null,
+    members: [],
   };
 }
