@@ -34,8 +34,9 @@ export interface ObsExportInput {
   duelSeats?: (ObsRunner | null)[];
   fieldSize: number;
   url: Omit<CastUrlOpts, "slots" | "focus">;
-  /** Whether the file carries the evening scenes (intro, talk, pause, end),
-   * which need `url.eventSlug` and `url.stageKey`. */
+  /** Whether the file carries the evening scenes (intro, talk, pause, end):
+   * an event stage's with `url.eventSlug` and `url.stageKey`, else the
+   * race's own (`url.raceId`). */
   includeEvening: boolean;
   /** Whether the Focus and Duel scenes are named by POV number (`Focus: 1`,
    * `Duel: 1 vs 3`, see `ObsDuel.positions`) instead of by runner, so every

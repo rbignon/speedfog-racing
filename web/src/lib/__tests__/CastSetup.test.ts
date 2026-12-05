@@ -238,11 +238,8 @@ describe("CastSetup: scene list", () => {
     const { container } = render(CastSetup, {
       props: { race: fakeRace("race-10"), onClose: () => {} },
     });
-    // The evening scenes need an event and a stage first, so they stay out
-    // of Copy all until then (see the evening scene URL guard below).
     const offered = new Set<string>();
     for (const label of scenePillLabels(container)) {
-      if (EVENING_PILLS.includes(label)) continue;
       await selectScenePill(container, label);
       offered.add(new URL(urlInputValue(container)).pathname);
     }
@@ -417,7 +414,7 @@ describe("CastSetup: prefill from the race's event", () => {
       const stagePicker = [
         ...container.querySelectorAll<HTMLSelectElement>("select"),
       ].find((s) =>
-        [...s.options].some((o) => o.textContent === "Select a stage"),
+        [...s.options].some((o) => o.textContent === "None (this race)"),
       )!;
       await waitFor(() =>
         expect(stagePicker.selectedOptions[0]?.textContent).toBe(label),
@@ -442,14 +439,14 @@ describe("CastSetup: prefill from the race's event", () => {
     const stagePicker = [
       ...container.querySelectorAll<HTMLSelectElement>("select"),
     ].find((s) =>
-      [...s.options].some((o) => o.textContent === "Select a stage"),
+      [...s.options].some((o) => o.textContent === "None (this race)"),
     )!;
     await waitFor(() =>
       expect(stagePicker.selectedOptions[0]?.textContent).toBe("Semi B"),
     );
   });
 
-  it("co-brands a qualifier race but leaves the talk scene's stage to pick", async () => {
+  it("co-brands a qualifier race and keeps its talk on the race until a stage is picked", async () => {
     serveSeasonOne({ onTheBill: true });
     const race = fakeRace("race-q", {
       event_slug: "season-one",
@@ -461,7 +458,10 @@ describe("CastSetup: prefill from the race's event", () => {
 
     expect(urlInputValue(container)).toContain("event=season-one");
     await selectScenePill(container, "Talk");
-    expect(container.querySelector(".url-input")).toBeNull();
+    expect(urlInputValue(container)).toContain(
+      "/overlay/cast/race/race-q/talk?",
+    );
+    expect(urlInputValue(container)).toContain("event=season-one");
   });
 
   it("keeps a setup already saved for the race, a cleared co-brand included", async () => {
@@ -501,23 +501,45 @@ describe("CastSetup: prefill from the race's event", () => {
   });
 });
 
-describe("CastSetup: evening scene URL guard", () => {
+describe("CastSetup: evening scenes", () => {
+  // A race outside any event has its own talk and slates: an evening scene
+  // shows this race until a stage is chosen.
   it.each(EVENING_PILLS)(
-    "withholds %s's copyable URL and preview until an event and stage are chosen",
+    "points %s at this race until a stage is chosen",
     async (label) => {
       const { container } = render(CastSetup, {
         props: { race: fakeRace("race-5"), onClose: () => {} },
       });
       await selectScenePill(container, label);
 
-      expect(container.querySelector("iframe.preview")).toBeNull();
-      expect(container.querySelector(".preview-empty")).not.toBeNull();
-      expect(container.querySelector(".url-input")).toBeNull();
-      expect(container.textContent).toContain(
-        "Pick an event and stage above to get this scene's URL.",
+      expect(container.querySelector("iframe.preview")).not.toBeNull();
+      expect(new URL(urlInputValue(container)).pathname).toBe(
+        `/overlay/cast/race/race-5/${label.toLowerCase()}`,
       );
     },
   );
+
+  it("carries the co-brand and the delay on a race-version slate", async () => {
+    serveSeasonOne({ onTheBill: true });
+    const { container } = render(CastSetup, {
+      props: { race: fakeRace("race-cb"), onClose: () => {} },
+    });
+    await settle();
+    const coBrand = [
+      ...container.querySelectorAll<HTMLSelectElement>("select"),
+    ].find((s) => [...s.options].some((o) => o.value === "season-one"))!;
+    await fireEvent.change(coBrand, { target: { value: "season-one" } });
+    await selectScenePill(container, "Pause");
+    const delay = container.querySelector<HTMLInputElement>(
+      'input[type="number"][max="60"]',
+    )!;
+    await fireEvent.input(delay, { target: { value: "20" } });
+
+    expect(urlInputValue(container)).toBe(
+      `${window.location.origin}/overlay/cast/race/race-cb/pause?event=season-one&delay=20`,
+    );
+    expect(textOf(container)).toContain("Delay");
+  });
 
   it("copies the four evening scenes with Copy all once an event and stage are chosen", async () => {
     serveSeasonOne({ onTheBill: true });
@@ -954,8 +976,20 @@ describe("CastSetup: OBS scene files", () => {
     expect(plateUrl(collection, "Quad")).toContain(
       "/overlay/cast/race/race-file/quad?p1=alice&p2=dave&p3=bob&p4=carol&",
     );
-    // No event and stage chosen: no evening scene, Quad opens the file.
-    expect(collection.scene_order[0].name).toBe("Quad");
+  });
+
+  // No stage chosen: the race's own talk and slates, which list it live.
+  it("the race file opens on the race's own evening scenes", async () => {
+    const { container } = render(CastSetup, {
+      props: { race: fakeRace("race-file"), onClose: () => {} },
+    });
+    await fireEvent.click(buttonLabelled(container, RACE_FILE)!);
+
+    const collection = vi.mocked(downloadJson).mock.calls[0][1] as Obj;
+    expect(collection.scene_order[0].name).toBe("Intro");
+    expect(plateUrl(collection, "Intro")).toMatch(
+      /\/overlay\/cast\/race\/race-file\/intro$/,
+    );
   });
 
   it("the race file opens on the evening scenes once the panel has an event and a stage", async () => {

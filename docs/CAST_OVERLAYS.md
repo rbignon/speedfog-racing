@@ -835,23 +835,23 @@ It gives a caster, without hand-editing a URL:
   which show neither (the setting stays, for the other scenes and the
   downloads).
 - An event co-brand picker, and, on the evening scenes, a stage picker
-  scoped to the chosen event: its stages, then its showcases. A race
+  scoped to the chosen event: "None (this race)", which keeps the evening
+  scenes on the race's own talk and slates (see "Talk and the slates on a
+  race"), then the event's stages and showcases. A race
   attached to an event starts from that event as its co-brand (the race
   detail's `event_slug`), and from the stage or showcase its slot names
-  (`<key>:<n>`) as the evening scenes' stage, so "Copy all scene URLs"
-  carries their URLs from the start; a qualifier race starts from its event
-  alone, the evening scenes introducing playoff evenings. The picker lists the events on the bill plus
+  (`<key>:<n>`) as the evening scenes' stage, so they show that stage from
+  the start; a qualifier race starts from its event alone, its evening
+  scenes on the race until a stage is picked. The picker lists the events on the bill plus
   the race's own, so a race of an older season still names it. The scenes
   themselves never fall back to the race's event: a URL with no `event`
   shows no co-brand.
-- Delay in seconds (race scenes only).
+- Delay in seconds, on the race scenes and the race's own evening scenes
+  (an event stage's evening scenes hold no live feed to delay).
 - The built URL for the current scene, with a copy button, and a "Copy all
   scene URLs" button that copies every race scene's URL plus the four
-  evening scenes' once an event and stage are both chosen. Selecting an
-  evening scene before then withholds the preview, the URL and its copy
-  button, and the "Open with position guides" link below, each replaced
-  with a hint to pick an event and stage first: none of the three are valid
-  URLs yet (an unconfigured evening URL would only point at a 404).
+  evening scenes': the stage's once an event and a stage are both chosen,
+  the race's own otherwise.
 - Next to it, two buttons that download a ready-to-import OBS scene
   collection (see "The OBS scene collection" below), built in the browser
   from the panel as it stands: its co-brand, casters, cams, delay, pinned
@@ -860,9 +860,9 @@ It gives a caster, without hand-editing a URL:
     named by the race (`/overlay/cast/race/<id>/<scene>`). Its seats are
     the race's runners, exactly as the hole dropdowns' "(auto: ...)"
     options name them (`raceSeats` in `web/src/lib/cast/obs-export.ts`).
-    It opens on the evening scenes (Intro first) under the same rule as
-    "Copy all scene URLs" (an event and a stage both chosen, the stage
-    picker's), else on quad. The
+    It opens on the evening scenes (Intro first), as "Copy all scene URLs"
+    lists them: the stage picker's when an event and a stage are both
+    chosen, the race's own otherwise. The
     file is `speedfog-<event>-<stage>-<n>.json` for a race in a stage or
     showcase slot, else `speedfog-race-<first 8 characters of its id>.json`.
   - **"Download OBS scenes for the match"**: the collection for the whole
@@ -936,8 +936,9 @@ Import, built by `buildObsCollection` (`web/src/lib/cast/obs.ts`). Its
 scenes, in this order, the first being the one OBS opens on:
 
 1. **Intro**, **Talk**, **Pause** and **End**, the evening scenes, in
-   that order: always on the match file; on the race file once the panel
-   has an event and a stage chosen.
+   that order: the stage's on the match file; on the race file, the stage's
+   once the panel has an event and a stage chosen, the race's own
+   otherwise.
 2. **Quad**.
 3. **Focus: <runner>**, one per seated runner in slot order, that runner the
    hero.
@@ -1216,8 +1217,8 @@ two ways:
   that team. 1280x720 keeps the page above Twitch's 400x300 minimum where
   OBS shrinks it into the focus scene's 320x180 holes. Audio as for any POV:
   muted on import, in the mixer.
-- **A Teams scene opens the race scenes** (after the evening scenes when the
-  file has them), since it is shown before the start. It pierces no POV hole.
+- **A Teams scene opens the race scenes** (after the evening scenes), since
+  it is shown before the start. It pierces no POV hole.
 
 Every seat is written out as on any race file, so a duel's plate names the
 right teams (a "Duel: Alpha vs Gamma" plate names Gamma in `p2`, and the
@@ -1229,7 +1230,7 @@ once the teams change.
 1. On the race page, as one of its casters, open Cast Setup.
 2. Set `cams`, name the casters, optionally pin specific runners into POV
    holes, and optionally pick an event co-brand (and the evening scenes'
-   stage), both
+   stage; left at "None", they show this race), both
    already filled in on a race attached to an event. Set the delay to
    roughly how far behind live your own capture runs.
 3. Download the collection: "Download OBS scenes for the match" for a

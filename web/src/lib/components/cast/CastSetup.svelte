@@ -407,14 +407,12 @@
     `${castUrl}${castUrl.includes("?") ? "&" : "?"}guides=1`,
   );
 
-  // Selecting an evening scene (talk or a slate) before an event and stage
-  // are both chosen builds a URL with an empty path segment
-  // (`/overlay/cast/event//talk?...`), which 404s: nothing derived from
-  // castUrl should be handed to the caster as if it were usable until then.
-  // Every race scene's URL is always valid, whatever slots or casters are
-  // filled in.
-  let castUrlReady = $derived(
-    !isEveningScene(scene) || (!!eventSlug && !!stageKey),
+  // An evening scene (talk or a slate) shows the stage picked, or this race
+  // itself until one is (see "Talk and the slates on a race" in
+  // docs/CAST_OVERLAYS.md). A stage's evening scene holds no live feed, so
+  // no delay; a race's own lists the race live, on the delay.
+  let stageEvening = $derived(
+    isEveningScene(scene) && !!eventSlug && !!stageKey,
   );
   // The slates show no caster and no cam: the panel's cam settings say
   // nothing about them.
@@ -427,7 +425,7 @@
   // directly.
   let previewUrl = $state(untrack(() => castUrl));
   $effect(() => {
-    const next = castUrlReady ? castUrl : "";
+    const next = castUrl;
     const timer = setTimeout(() => {
       previewUrl = next;
     }, 500);
@@ -460,15 +458,14 @@
     layout.holes.filter((h) => h.role !== "map").map(formatGeo),
   );
 
-  // Every race scene this race can show, plus the evening scenes once the
-  // caster has actually picked which stage they show: an unconfigured
-  // evening URL would just point at a 404. On a relay race, then the team
+  // Every race scene this race can show, then the evening scenes (the
+  // stage's picked, else the race's own). On a relay race, then the team
   // POV page of each seated team, what its POV holes take (on the plates'
   // seats and delay, so it follows the holder on their clock).
   let allUrls = $derived.by(() => {
     const ids: CastSceneId[] = ["quad", "focus", "duel", "metro", "browser"];
     if (isRelay) ids.unshift("teams");
-    if (eventSlug && stageKey) ids.push("intro", "talk", "pause", "end");
+    ids.push("intro", "talk", "pause", "end");
     const urls = ids.map((id) => buildCastUrl(origin, id, urlOpts));
     if (isRelay) {
       seatsFor(slots).forEach((seat, i) => {
@@ -491,7 +488,6 @@
   let allCopied = $state(false);
 
   async function copyUrl() {
-    if (!castUrlReady) return;
     if (!(await copyToClipboard(castUrl))) return;
     urlCopied = true;
     setTimeout(() => (urlCopied = false), 2000);
@@ -507,8 +503,8 @@
   // docs/CAST_OVERLAYS.md). Both take the co-brand, casters, cams, delay,
   // pins and scene naming from the panel as it stands, and write every seat
   // out by name.
-  // The race file names this race, and opens on the evening scenes under
-  // the same rule as allUrls.
+  // The race file names this race, and opens on the evening scenes: the
+  // stage's picked, else the race's own, as allUrls lists them.
   function downloadRaceFile() {
     downloadJson(
       obsFileName("race", race),
@@ -527,7 +523,7 @@
           eventSlug,
           stageKey,
         },
-        includeEvening: !!eventSlug && !!stageKey,
+        includeEvening: true,
         positionNames,
         relay: isRelay,
       }),
@@ -585,25 +581,19 @@
   </div>
 
   <div class="preview-wrap">
-    {#if castUrlReady}
-      <!-- The real scene at its real URL, scaled to a third by CastPlate's
+    <!-- The real scene at its real URL, scaled to a third by CastPlate's
            own innerWidth/innerHeight sizing: this is the live race, not a
            drawing of it. It opens its own WebSocket connection, which is
            fine for a setup surface nobody keeps open for the whole race.
            `previewUrl` settles a moment after typing stops rather than
            reloading (and reopening that connection) on every keystroke. -->
-      <iframe
-        class="preview"
-        src={previewUrl}
-        width="640"
-        height="360"
-        title="Scene preview"
-      ></iframe>
-    {:else}
-      <div class="preview preview-empty">
-        Pick an event and stage below to preview this scene.
-      </div>
-    {/if}
+    <iframe
+      class="preview"
+      src={previewUrl}
+      width="640"
+      height="360"
+      title="Scene preview"
+    ></iframe>
   </div>
 
   <div class="scene-picker">
@@ -688,7 +678,7 @@
       <label class="field">
         <span>Stage</span>
         <select bind:value={stageKey} disabled={!eventSlug}>
-          <option value="">Select a stage</option>
+          <option value="">None (this race)</option>
           {#each stages as st (st.key)}
             <option value={st.key}>{st.label}</option>
           {/each}
@@ -697,7 +687,7 @@
     {/if}
   </div>
 
-  {#if !isEveningScene(scene)}
+  {#if !stageEvening}
     <div class="section">
       <h3>Delay</h3>
       <label class="field">
@@ -709,16 +699,12 @@
 
   <div class="section">
     <h3>URL</h3>
-    {#if castUrlReady}
-      <div class="url-row">
-        <input type="text" readonly value={castUrl} class="url-input" />
-        <button class="btn btn-primary" onclick={copyUrl}>
-          {urlCopied ? "Copied!" : "Copy"}
-        </button>
-      </div>
-    {:else}
-      <p class="hint">Pick an event and stage above to get this scene's URL.</p>
-    {/if}
+    <div class="url-row">
+      <input type="text" readonly value={castUrl} class="url-input" />
+      <button class="btn btn-primary" onclick={copyUrl}>
+        {urlCopied ? "Copied!" : "Copy"}
+      </button>
+    </div>
     <div class="url-actions">
       <button class="btn btn-outline" onclick={copyAllUrls}>
         {allCopied ? "Copied!" : "Copy all scene URLs"}
@@ -759,15 +745,9 @@
           <div class="position-row">{line}</div>
         {/each}
       </div>
-      {#if castUrlReady}
-        <a href={guidesUrl} target="_blank" rel="noopener noreferrer"
-          >Open with position guides</a
-        >
-      {:else}
-        <span class="hint"
-          >Pick an event and stage above to open this link.</span
-        >
-      {/if}
+      <a href={guidesUrl} target="_blank" rel="noopener noreferrer"
+        >Open with position guides</a
+      >
     </div>
   {/if}
 </div>
@@ -822,16 +802,6 @@
     border: 1px solid var(--color-border);
     border-radius: var(--radius-sm);
     background: #000;
-  }
-
-  .preview-empty {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 1rem;
-    text-align: center;
-    color: var(--color-text-secondary);
-    font-size: var(--font-size-sm);
   }
 
   .scene-picker,

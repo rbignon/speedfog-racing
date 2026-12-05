@@ -220,6 +220,21 @@ describe("buildObsCollection", () => {
     }
   });
 
+  // A race outside any event has its own evening scenes: the file opens on
+  // them with no stage, the talk carrying the co-brand, the cams and the
+  // delay like the race scenes, and its two cam holes.
+  it("puts a race's own evening scenes in the file when no stage is chosen", () => {
+    const c: Obj = buildObsCollection(input());
+    expect(byName(c, "Talk plate").settings.url).toBe(
+      "https://speedfog.racing/overlay/cast/race/r1/talk?c1=ann&event=season-one&cams=2&delay=5",
+    );
+    const talk = scenesOf(c).find((s) => s.name === "Talk")!;
+    const names = talk.settings.items.map(
+      (i: Obj) => sourcesOf(c).find((s) => s.uuid === i.source_uuid)?.name,
+    );
+    expect(names).toEqual(["Audio", "Cam 1", "Cam 2", "Talk plate"]);
+  });
+
   it("the same input builds the same file", () => {
     expect(buildObsCollection(input())).toEqual(buildObsCollection(input()));
   });
