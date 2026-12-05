@@ -926,6 +926,12 @@ pub struct RaceMachine {
     /// A waiting runner's team list (its key state; the rows are the
     /// view's `team`).
     relay_list: TeamListTimer,
+    /// The press of the team list in progress (when it began) and what its
+    /// take would aim at, read when it began: the holder to pull the baton
+    /// from, or `None` for a free baton. A hold sends what it began on, so a
+    /// baton that changed hands meanwhile is refused (`holder_changed`)
+    /// rather than pulled from the teammate who just received it.
+    relay_list_aim: Option<(Instant, Option<String>)>,
     /// A handoff or take request sent and not answered yet (by a release, a
     /// take or a refusal); forgotten after its `timeout()`. Blocks a second
     /// request meanwhile.
@@ -1243,6 +1249,7 @@ impl RaceMachine {
             relay_eligible: 0,
             relay_menu: HandoffMenu::default(),
             relay_list: TeamListTimer::default(),
+            relay_list_aim: None,
             relay_request: None,
             relay_token_verdict: None,
             relay_token_settled: false,
@@ -6819,12 +6826,15 @@ impl RaceMachine {
     }
 
     /// The baton key of this frame: the holder's menu, or a waiting runner's
-    /// hold on a free baton. Both are possible only while `relay_menu_possible`
-    /// / `relay_take_offered` hold and the socket is up; anywhere else the key
-    /// is inert, the menu closed, and a press already down is ignored until
-    /// released (a hold that started before the key meant anything never
-    /// counts). Per frame: two timers and a few comparisons, an allocation
-    /// only when a request goes out.
+    /// team list. The menu is possible only while `relay_menu_possible` holds
+    /// and the socket is up; the list whenever `relay_list_possible` holds,
+    /// its hold taking the baton only while `relay_take_offered` holds and
+    /// the socket is up, from the start of the press to its end. Anywhere
+    /// else the key is inert, the menu and the list closed, and a press
+    /// already down is ignored until released (a hold that started before
+    /// the key meant anything never counts). Per frame: two timers and a few
+    /// comparisons, an allocation only when a press of the list begins (its
+    /// aim) or a request goes out.
     fn maintain_relay_key(
         &mut self,
         key_down: bool,
@@ -6891,8 +6901,17 @@ impl RaceMachine {
             if self.relay_list_possible(now) {
                 let offered = connected && self.relay_take_offered(now);
                 let keep_open = self.relay_request.is_some();
-                match self.relay_list.update(key_down, offered, keep_open, now) {
-                    ListEvent::Take => self.request_take(now, effects),
+                let event = self.relay_list.update(key_down, offered, keep_open, now);
+                if let Some(since) = self.relay_list.pressed_at() {
+                    if self.relay_list_aim.as_ref().map(|(at, _)| *at) != Some(since) {
+                        self.relay_list_aim = Some((since, self.relay_take_aim(now)));
+                    }
+                }
+                match event {
+                    ListEvent::Take => {
+                        let aim = self.relay_list_aim.take().and_then(|(_, aim)| aim);
+                        self.request_take(aim, now, effects);
+                    }
                     ListEvent::Opened => debug!("[RELAY] Team list opened"),
                     ListEvent::Closed => debug!("[RELAY] Team list closed"),
                     ListEvent::None => {}
@@ -6903,14 +6922,21 @@ impl RaceMachine {
         }
     }
 
-    /// Send the take request of a hold: naming the online holder for a pull,
-    /// nobody on a free baton. Its in-flight line is built here, once.
-    fn request_take(&mut self, now: Instant, effects: &mut Vec<Effect>) {
-        let holder_id = if self.relay_free_in_s(now) == Some(0) {
+    /// What a take would aim at now: nobody on a free baton, else the
+    /// online holder to pull it from. Read when a press of the team list
+    /// begins.
+    fn relay_take_aim(&self, now: Instant) -> Option<String> {
+        if self.relay_free_in_s(now) == Some(0) {
             None
         } else {
             self.relay_pull_target().map(str::to_owned)
-        };
+        }
+    }
+
+    /// Send the take request of a hold, naming `holder_id`, the holder its
+    /// press began on (a pull), or nobody (a free baton). Its in-flight line
+    /// is built here, once.
+    fn request_take(&mut self, holder_id: Option<String>, now: Instant, effects: &mut Vec<Effect>) {
         let holder_name = holder_id.as_deref().and_then(|id| {
             self.relay
                 .as_ref()?
@@ -20401,6 +20427,55 @@ mod tests {
         Effect::SendRelayTakeRequest {
             holder_id: Some("p2".into()),
         }
+    }
+
+    /// `relay_info("waiting")` with a third member, Gordychou `p3`, online
+    /// and ready.
+    fn trio_info() -> RelayInfo {
+        let mut info = relay_info("waiting");
+        let mut third = info.members[1].clone();
+        third.participant_id = "p3".to_string();
+        third.name = "Gordychou".to_string();
+        third.ready = true;
+        info.members.push(third);
+        info
+    }
+
+    #[test]
+    fn a_hold_names_the_holder_it_began_on_when_the_baton_changes_hands() {
+        // p2 holds when the press begins; mid-hold the baton goes to p3. The
+        // request names p2: the server refuses it (`holder_changed`) rather
+        // than pull the baton from p3, who just received it.
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, trio_info(), t0, 950);
+        assert!(key_over(&mut m, t0, 1_000, 1_400, roundtable(), true).is_empty());
+        let mut moved = trio_info();
+        moved.holder_id = Some("p3".to_string());
+        update(&mut m, moved, t0, 1_450);
+        let fx = key_over(&mut m, t0, 1_500, 2_100, roundtable(), true);
+        assert_eq!(fx, [(2_000, pulled_from_kahleeya())]);
+        assert_eq!(
+            m.relay_list_hint(t0 + ms(2_100)),
+            "Taking the baton from Kahleeya..."
+        );
+    }
+
+    #[test]
+    fn a_hold_begun_on_a_free_baton_never_pulls() {
+        // The baton is free when the press begins; mid-hold a teammate holds
+        // it online. The request stays a free take: the server refuses it
+        // rather than take the baton from that teammate.
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, free_info(0), t0, 950);
+        assert!(key_over(&mut m, t0, 1_000, 1_400, roundtable(), true).is_empty());
+        update(&mut m, relay_info("waiting"), t0, 1_450);
+        let fx = key_over(&mut m, t0, 1_500, 2_100, roundtable(), true);
+        assert_eq!(
+            fx,
+            [(2_000, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
     }
 
     #[test]

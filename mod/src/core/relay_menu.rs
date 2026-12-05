@@ -141,6 +141,11 @@ impl TeamListTimer {
         self.open
     }
 
+    /// When the press in progress began; `None` with no press counted.
+    pub fn pressed_at(&self) -> Option<Instant> {
+        self.pressed_at
+    }
+
     /// How far the taking hold is, 0 to 1: 0 unless the press in progress
     /// can still take.
     pub fn progress(&self, now: Instant) -> f32 {

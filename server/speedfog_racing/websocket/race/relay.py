@@ -108,7 +108,9 @@ class PendingHandoff:
     ``pulled``: a release the receiver asked for (a take from an online
     holder). It never expires by itself: it stays in flight until its
     ``timer`` or another end goes through ``_end_pull``, which tells the
-    receiver, so that nothing replaces or drops it unheard.
+    receiver, so that nothing replaces or drops it unheard. Only a timer that
+    died without ending it lets it expire, so it cannot block the team for
+    good.
     """
 
     handoff_id: str
@@ -123,7 +125,9 @@ class PendingHandoff:
 
     def expired(self, now: float) -> bool:
         if self.pulled and self.phase == "release":
-            return False
+            # Its timer ends it, telling the asker; a timer that died before
+            # it could must not leave it in flight for good.
+            return self.timer is not None and self.timer.done()
         return now >= self.expires_at
 
 
@@ -890,6 +894,12 @@ async def store_state(
     any ``relay_state`` but a plain checkpoint gets a ``relay_update``: a giver
     who already locked learns it still holds the baton. So does the giver of
     a flip the database refused to write.
+
+    A pulled release (the receiver asked for it) is answered the same way,
+    except that its receiver is checked again as a take checks the asker
+    (``receive_refusal``, asking) and is told how it ended when nothing flips
+    (``_end_pull``: the refusal's code, else ``holder_unresponsive``); the
+    giver is then never refused ``target_at_cap``.
     """
     async with room.relay_lock:
         flip: _Flip | None = None
@@ -1105,9 +1115,16 @@ async def _pull_timeout(
     async with room.relay_lock:
         if room.relay_pending.get(pending.team_id) is not pending:
             return
-        async with session_maker() as db:
-            loaded = await _locked_team(db, graph, team_id=pending.team_id)
-            playing = loaded is not None and _baton_moves(loaded[0])
+        try:
+            async with session_maker() as db:
+                loaded = await _locked_team(db, graph, team_id=pending.team_id)
+                playing = loaded is not None and _baton_moves(loaded[0])
+        except Exception:
+            # The pull still ends: a pulled release never expires by itself,
+            # so left in flight it would make every request ``busy``. The
+            # asker is told, the team's state unread.
+            logger.exception("Relay pull timer failed: team=%s", pending.team_id)
+            playing = True
         await _end_pull(
             room,
             pending,

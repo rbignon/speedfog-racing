@@ -4,6 +4,7 @@ The server turns the take request into a handoff it starts itself: the holder
 gets the ``relay_release`` its own menu would cause, marked ``pulled``, and the
 runner who asked always hears how it ended."""
 
+import asyncio
 import time
 from typing import Any
 from uuid import UUID, uuid4
@@ -22,6 +23,7 @@ from .relay_fixtures import (
     barrier,
     fail_the_next_team_commit,
     load_team,
+    lost_connection,
     patch_member,
     patch_team,
     setup_relay_race,
@@ -242,6 +244,59 @@ def test_an_unanswered_pull_tells_the_asker(monkeypatch, relay_race, mods):
     _pull(asker, holder_id)
     assert holder.receive_until("relay_release")["pulled"] is True
     assert _refusal(asker) == "holder_unresponsive"
+
+
+def test_a_pull_timer_that_fails_still_answers_and_frees_the_team(monkeypatch, relay_race, mods):
+    """A database error when the pull's timer fires: the asker still hears how
+    it ended, and the release, which never expires by itself, does not stay in
+    flight to make every later request ``busy``."""
+    monkeypatch.setattr(relay_ws, "RELAY_RELEASE_TIMEOUT_S", 0.05)
+    failed: list[UUID] = []
+    real = relay_ws._locked_team
+
+    async def flaky(db: Any, graph_json: Any, **found_by: Any) -> Any:
+        # Only the timer finds its team by id.
+        if found_by.get("team_id") is not None and not failed:
+            failed.append(found_by["team_id"])
+            raise lost_connection()
+        return await real(db, graph_json, **found_by)
+
+    monkeypatch.setattr(relay_ws, "_locked_team", flaky)
+    holder_id = _pid(relay_race, 0, 0)
+    holder, asker = mods[holder_id], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(asker)
+    _pull(asker, holder_id)
+    holder.receive_until("relay_release")
+
+    assert _refusal(asker) == "holder_unresponsive"
+    assert failed
+    assert _pending(relay_race) is None
+    # The team is not wedged: the holder's own menu works again.
+    holder.send({"type": "relay_handoff_request", "to_participant_id": asker.participant_id})
+    assert holder.receive_until("relay_release")["pulled"] is False
+
+
+async def test_a_pulled_release_expires_only_once_its_timer_is_gone() -> None:
+    async def idle() -> None:
+        await asyncio.sleep(3600)
+
+    timer = asyncio.create_task(idle())
+    pending = relay_ws.PendingHandoff(
+        handoff_id="h1",
+        team_id=uuid4(),
+        giver_id=uuid4(),
+        target_id=uuid4(),
+        phase="release",
+        expires_at=0.0,
+        timer=timer,
+        pulled=True,
+    )
+    far = time.monotonic() + 3600
+    assert not pending.expired(far)
+    timer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await timer
+    assert pending.expired(time.monotonic())
 
 
 # --- Every pull ends with one answer to the runner who asked ---
