@@ -121,6 +121,33 @@ describe("a race's own intro", () => {
     expect(container.querySelector(".clock")).toBeNull();
   });
 
+  // The intro is loaded long before the start: an organizer who renames the
+  // race or moves its start meanwhile reaches it through race_info_update.
+  it("follows a rename and a new start time made after it loaded", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.parse(START) - 754_500);
+    const { container } = renderSlate("intro");
+    raceStore.race = {
+      id: "r-1",
+      name: "Saturday Fog",
+      status: "setup",
+      started_at: null,
+      scheduled_at: new Date(Date.parse(START) + 600_000).toISOString(),
+    } as unknown as typeof raceStore.race;
+    flushSync();
+    expect(texts(container, ".ev")).toEqual(["Saturday Fog"]);
+    expect(texts(container, ".tl-left")).toEqual(["Saturday Fog"]);
+    expect(texts(container, ".clock-text")).toEqual(["22:35"]);
+
+    raceStore.race = {
+      ...raceStore.race,
+      scheduled_at: null,
+    } as unknown as typeof raceStore.race;
+    flushSync();
+    expect(container.querySelector(".clock")).toBeNull();
+    expect(texts(container, ".tl-right")).toEqual([""]);
+  });
+
   it("shows no clock and no date without a scheduled start", () => {
     const { container } = renderSlate("intro", { scheduled_at: null });
     expect(container.querySelector(".clock")).toBeNull();

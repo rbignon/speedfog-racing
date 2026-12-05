@@ -39,11 +39,19 @@
     sceneLayout(scene, isRelay ? { teams: teams.length || 1 } : {}),
   );
 
+  // The organizer can rename or reschedule the race after the scene loaded:
+  // race_info_update brings both, on the delay, where the REST race keeps
+  // the first. A schedule cleared there is cleared here too.
+  let live = $derived(raceStore.race?.id === race.id ? raceStore.race : null);
+  let name = $derived(live?.name ?? race.name);
+  let scheduledAt = $derived(
+    live ? (live.scheduled_at ?? null) : race.scheduled_at,
+  );
   // Rendered in the viewer's own timezone, like every other date on the
   // site.
   let dateText = $derived(
-    race.scheduled_at
-      ? `${formatEventDay(race.scheduled_at)}, ${formatEventTime(race.scheduled_at)}`
+    scheduledAt
+      ? `${formatEventDay(scheduledAt)}, ${formatEventTime(scheduledAt)}`
       : "",
   );
   let totalLayers = $derived(
@@ -68,7 +76,7 @@
     .y}px; width: {layout.panels.topline.w}px; height: {layout.panels.topline
     .h}px;"
 >
-  <span class="tl-left">{race.name}</span>
+  <span class="tl-left">{name}</span>
   <span class="tl-right">{dateText}</span>
 </div>
 

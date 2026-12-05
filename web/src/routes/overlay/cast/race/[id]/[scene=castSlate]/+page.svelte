@@ -28,11 +28,17 @@
   }));
   let raceStatus = $derived(shownStatus.current);
 
+  // A rename or a new start time made after the scene loaded comes with
+  // race_info_update (see CastRaceEvening's own).
+  let live = $derived(raceStore.race?.id === race.id ? raceStore.race : null);
+  let scheduledAt = $derived(
+    live ? (live.scheduled_at ?? null) : race.scheduled_at,
+  );
   // The intro counts down to the scheduled start until the race starts (as
   // the delayed feed shows it): the band below shows it live from then on.
   let start = $derived(
-    raceStatus === "setup" && race.scheduled_at
-      ? { date: race.scheduled_at, timeSet: true }
+    raceStatus === "setup" && scheduledAt
+      ? { date: scheduledAt, timeSet: true }
       : null,
   );
   let avatars = $derived(
@@ -50,7 +56,7 @@
     <CastSlateHero
       scene={data.scene}
       rect={hero}
-      title={race.name}
+      title={live?.name ?? race.name}
       label={race.pool_display_name ?? race.pool_name ?? ""}
       kind={race.relay_team_size != null ? "Relay" : null}
       partnerName={data.partnerName}
