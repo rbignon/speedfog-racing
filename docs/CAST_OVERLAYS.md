@@ -69,8 +69,11 @@ typed constant, so a bigger field (or a rect that changes) can never print
 past the panel's bottom. Once the field doesn't fit, the panel's last row is
 given up to a quiet "+ N more" line, the same phrasing the in-game overlay's
 own leaderboard footer uses for the same situation (`mod/src/dll/ui.rs`).
-Four panels do this: `CastStandings` (metro), `CastMiniStandings` (focus
-and duel), `CastRoundStandings` and `CastRaceCard` (talk and the slates). The
+Four panels do this: `CastStandings` (metro, and the band of a race's own
+talk and slates, where its rows grow to share the band's height before
+flowing into two columns, see "Talk and the slates on a race"),
+`CastMiniStandings` (focus and duel), `CastRoundStandings` and
+`CastRaceCard` (an event stage's talk and slates). The
 metro scene's `CastStandings` additionally takes a `lines` URL parameter
 (see below) letting the caster show fewer rows than the panel fits; nothing
 lets any of them show more than the panel's own capacity allows. The quad
@@ -537,13 +540,16 @@ re-read: the race layout connects to the race's WebSocket, on the URL's
 
 - **Topline**: the race's name, and its scheduled start on the right (day
   and time, in the viewer's timezone like every date on the site); nothing
-  there when it has none.
+  there when it has none. A rename or a new start time the organizer makes
+  after the scene was loaded reaches it live (`race_info_update`), the
+  intro's title and countdown included.
 - **Band, solo race**: the race's standings across the band
   (`CastStandings` with `band`): up to eight runners share its height, their
   rows growing up to 76 px with the type scaled to them; more flow into two
   columns of the metro's 45 px rows, sixteen in all, the last one turning
-  into the metro's "+ N more" past that. Before the start the rows show names alone: no rank (as on every
-  scene), and no deaths nor depth, which would read 0 for everyone.
+  into the metro's "+ N more" past that. Before the start the rows show
+  names alone: no rank (as on every scene), and no deaths nor depth, which
+  would read 0 for everyone.
 - **Band, relay race**: one block per team (`CastTeamBlock`), side by side,
   four at most (the first four of the standings), a team with no members left
   out as on every scene. A block heads with the team's rank, name in its
@@ -1255,8 +1261,8 @@ once the teams change.
 Without the import (another tool than OBS, or a single cast scene added to
 a collection of your own), build each scene yourself:
 
-1. In Cast Setup, pick a scene and set it up as in step 2 above; talk and
-   the slates have no delay to set.
+1. In Cast Setup, pick a scene and set it up as in step 2 above; an event
+   stage's talk and slates have no delay to set (a race's own do).
 2. In OBS, create a new Scene for this cast scene.
 3. Add the video sources it needs (webcam captures for the cam holes,
    captured Twitch POVs for the runner holes, a capture of your own browser
