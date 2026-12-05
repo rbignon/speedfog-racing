@@ -310,6 +310,19 @@ pulled: true}` to the holder. From the holder's `relay_state` on it is a handoff
   ends it unanswered; every end that hands nothing over goes through `_end_pull`,
   which drops it and sends the asker one `relay_refused`, unless the team no longer
   plays. The timer keeps the room as a take's does.
+- **Pull ended**: a pulled release ends with exactly one message to its asker, the
+  `relay_take` of the flip or a `relay_refused`. At the holder's answer the asker is
+  checked again as a take checks them (`receive_refusal` asking: out, connected,
+  ready at the Roundtable Hold, validated, under the cap), not only for out and the
+  cap as a handoff target is; when that fails the asker gets its code (`not_ready`,
+  `at_cap`, `target_unavailable`, ...), and the holder its `relay_update` as for any
+  release that flips nothing, never `target_at_cap`: it asked for nothing. A state
+  the wrong-save guard refuses, an answer from a runner no longer holding the baton
+  and a flip the database refuses tell the asker `holder_unresponsive`, and so do
+  the timer, the holder's disconnect ("Connections") and a member out
+  (`after_member_out`). A team that no longer plays (finished: `finish_team` leaves
+  the release to its timer or to the holder's answer, either of which then flips
+  nothing; or out) hears nothing.
 - **An absent holder with no stamp**: a take request that finds the holder's mod not
   connected and no `holder_offline_since` (the socket is gone, by a disconnect or an
   eviction, and its disconnect hook has not run yet) stamps it now, under the locks,

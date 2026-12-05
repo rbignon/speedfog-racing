@@ -11,12 +11,10 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.exc import OperationalError
-from sqlalchemy.ext.asyncio import AsyncSession
 
 import speedfog_racing.websocket.race.relay as relay_ws
 import speedfog_racing.websocket.race.relay_mod as relay_mod_ws
-from speedfog_racing.models import ParticipantStatus, RaceStatus, RelayTeam
+from speedfog_racing.models import ParticipantStatus, RaceStatus
 from speedfog_racing.services.relay import relay_cap, team_defeat_flags
 from speedfog_racing.websocket.handler import MAX_FRESH_IGT_MS, BaseModHandler
 from speedfog_racing.websocket.race.manager import (
@@ -56,7 +54,9 @@ from .relay_fixtures import (
     start_relay,
     started_mods,
 )
+from .relay_fixtures import fail_the_next_team_commit as _fail_the_next_team_commit
 from .relay_fixtures import live_take_timers as _live_take_timers
+from .relay_fixtures import lost_connection as _lost_connection
 from .relay_fixtures import make_receiver as _make_receiver
 from .relay_fixtures import member_view as _me
 from .relay_fixtures import pass_gate as _gate
@@ -1054,26 +1054,6 @@ def test_a_failure_after_the_flip_still_frees_the_baton(monkeypatch, relay_race,
     _set_ready(holder)
     holder.send({"type": "relay_take_request"})
     _taken(holder, holder.receive_until("relay_take"))
-
-
-def _lost_connection() -> OperationalError:
-    return OperationalError("statement", {}, Exception("connection lost"))
-
-
-def _fail_the_next_team_commit(monkeypatch) -> list[bool]:
-    """The next commit that writes a team row fails as a lost database
-    connection would, once. The returned list empties when it happened."""
-    armed = [True]
-    real_commit = AsyncSession.commit
-
-    async def commit(self: AsyncSession) -> None:
-        if armed and any(isinstance(row, RelayTeam) for row in self.dirty):
-            armed.clear()
-            raise _lost_connection()
-        await real_commit(self)
-
-    monkeypatch.setattr(AsyncSession, "commit", commit)
-    return armed
 
 
 def test_a_take_timer_that_fails_tries_again(monkeypatch, relay_race, mods):

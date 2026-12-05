@@ -894,6 +894,8 @@ async def store_state(
     async with room.relay_lock:
         flip: _Flip | None = None
         at_cap = False
+        # What a pull that hands nothing over tells its asker (``_end_pull``).
+        pull_code = RelayRefusal.HOLDER_UNRESPONSIVE
         async with session_maker() as db:
             loaded = await _locked_team(db, graph_json, participant_id=participant_id)
             if loaded is None:
@@ -901,6 +903,7 @@ async def store_state(
             team, graph = loaded
             # Read now: a failed commit leaves the row expired.
             race_id, team_id = team.race_id, team.id
+            playing = _baton_moves(team)
             pending = room.relay_pending.get(team.id)
             answered = (
                 pending
@@ -912,10 +915,14 @@ async def store_state(
                 and not pending.expired(time.monotonic())
                 else None
             )
+            # A pull is never dropped here: a flip replaces it, ``_end_pull``
+            # ends it otherwise, telling its asker.
+            pulled = answered if answered is not None and answered.pulled else None
             if (
                 pending is not None
                 and pending.phase == "release"
                 and (answered is not None or pending.expired(time.monotonic()))
+                and pulled is None
             ):
                 _set_pending(room, team.id, None)
             # Heard like a progress message: not before the holder's
@@ -936,26 +943,53 @@ async def store_state(
                 )
             kept = holder and not ready_team and _store_state(team, state, igt_ms)
             if holder and (kept or ready_team):
-                target = next(
-                    (
-                        m
-                        for m in team.members
-                        if answered is not None
-                        and m.id == answered.target_id
-                        and m.status not in TERMINAL_PARTICIPANT_STATUSES
-                    ),
-                    None,
-                )
-                if target is not None and target.relay_zones >= _cap(team, graph):
-                    # The cap dropped since the request (a teammate's save was
-                    # validated): nobody at or over it receives the baton.
-                    logger.info(
-                        "Relay handoff dropped, target at the cap: team=%s handoff=%s",
-                        team.id,
-                        handoff_id,
+                target: Participant | None
+                if pulled is not None:
+                    # The asker is checked again as a take would check them:
+                    # their readiness and the cap may have changed while the
+                    # holder's state was captured.
+                    target = next((m for m in team.members if m.id == pulled.target_id), None)
+                    refusal = (
+                        None
+                        if target is None
+                        else receive_refusal(
+                            target,
+                            cap=_cap(team, graph),
+                            connected=target.id in room.mods,
+                            ready=target.id in room.relay_ready,
+                            asking=True,
+                        )
                     )
-                    at_cap = True
-                    target = None
+                    if target is None or refusal is not None:
+                        pull_code = RelayRefusal(refusal or RelayRefusal.TARGET_UNAVAILABLE)
+                        logger.info(
+                            "Relay pull dropped, asker cannot receive: team=%s handoff=%s code=%s",
+                            team.id,
+                            handoff_id,
+                            pull_code,
+                        )
+                        target = None
+                else:
+                    target = next(
+                        (
+                            m
+                            for m in team.members
+                            if answered is not None
+                            and m.id == answered.target_id
+                            and m.status not in TERMINAL_PARTICIPANT_STATUSES
+                        ),
+                        None,
+                    )
+                    if target is not None and target.relay_zones >= _cap(team, graph):
+                        # The cap dropped since the request (a teammate's save
+                        # was validated): nobody at or over it receives the baton.
+                        logger.info(
+                            "Relay handoff dropped, target at the cap: team=%s handoff=%s",
+                            team.id,
+                            handoff_id,
+                        )
+                        at_cap = True
+                        target = None
                 if target is not None:
                     assert handoff_id is not None
                     try:
@@ -979,7 +1013,10 @@ async def store_state(
                     await db.commit()
         if flip is not None:
             await _after_flip(session_maker, room, flip, graph)
-        elif handoff_id is not None or not holder:
+            return
+        if pulled is not None:
+            await _end_pull(room, pulled, pull_code, team_playing=playing)
+        if handoff_id is not None or not holder:
             if at_cap:
                 await _refuse(room, participant_id, RelayRefusal.TARGET_AT_CAP)
             await send_relay_updates(
@@ -1364,7 +1401,10 @@ async def member_connection_changed(
             and pending.phase == "release"
             and pending.giver_id == participant_id
         ):
-            _set_pending(room, team_id, None)
+            if pending.pulled:
+                await _end_pull(room, pending, RelayRefusal.HOLDER_UNRESPONSIVE, team_playing=True)
+            else:
+                _set_pending(room, team_id, None)
         if (
             connected
             and pending is not None
@@ -1568,7 +1608,16 @@ async def after_member_out(
         or (pending.phase == "release" and pending.giver_id in out)
     ):
         logger.info("Relay handoff dropped: team=%s handoff=%s", team_id, pending.handoff_id)
-        _set_pending(room, team_id, None)
+        if pending.pulled and pending.phase == "release":
+            await _end_pull(
+                room,
+                pending,
+                RelayRefusal.HOLDER_UNRESPONSIVE,
+                team_playing=row.team.status not in TERMINAL_PARTICIPANT_STATUSES
+                and pending.target_id not in out,
+            )
+        else:
+            _set_pending(room, team_id, None)
     for member in row.members:
         if member.status in TERMINAL_PARTICIPANT_STATUSES:
             room.set_participant_status(member.user_id, member.status)

@@ -11,6 +11,7 @@ from uuid import UUID, uuid4
 import pytest
 
 import speedfog_racing.websocket.race.relay as relay_ws
+from speedfog_racing.models import ParticipantStatus
 from speedfog_racing.services.relay import relay_cap
 from speedfog_racing.websocket.race.manager import manager
 
@@ -19,6 +20,7 @@ from .relay_fixtures import (
     PROGRESS_TOTAL_LAYERS,
     RelayModClient,
     barrier,
+    fail_the_next_team_commit,
     load_team,
     patch_member,
     patch_team,
@@ -240,3 +242,134 @@ def test_an_unanswered_pull_tells_the_asker(monkeypatch, relay_race, mods):
     _pull(asker, holder_id)
     assert holder.receive_until("relay_release")["pulled"] is True
     assert _refusal(asker) == "holder_unresponsive"
+
+
+# --- Every pull ends with one answer to the runner who asked ---
+
+
+def _pulled(
+    relay_race: dict[str, Any], mods: dict[str, RelayModClient]
+) -> tuple[RelayModClient, RelayModClient, dict[str, Any]]:
+    """Team 0's second member pulls the baton from its first: (holder, asker, release)."""
+    holder, asker = mods[_pid(relay_race, 0, 0)], mods[_pid(relay_race, 0, 1)]
+    _make_receiver(asker)
+    _pull(asker, holder.participant_id)
+    return holder, asker, holder.receive_until("relay_release")
+
+
+def _still_holds(holder: RelayModClient) -> list[dict[str, Any]]:
+    """The holder is told it still holds the baton; the messages it got before."""
+    holder.receive_until("relay_update", lambda m: m["relay"]["role"] == "holder")
+    return holder.skipped
+
+
+def test_a_pull_answered_after_the_asker_left_the_roundtable_flips_nothing(relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+    asker.send({"type": "relay_ready", "ready": False})
+    barrier(asker)
+
+    _answer(holder, release)
+
+    assert _refusal(asker) == "not_ready"
+    _still_holds(holder)
+    assert load_team(relay_race).holder_id == UUID(holder.participant_id)
+
+
+def test_a_pull_whose_asker_reached_the_cap_tells_only_the_asker(relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+    patch_member(relay_race, asker.participant_id, relay_zones=CAP)
+
+    _answer(holder, release)
+
+    assert _refusal(asker) == "at_cap"
+    before = _still_holds(holder)
+    barrier(holder)
+    assert not [m for m in before + holder.skipped if m["type"] == "relay_refused"]
+    assert load_team(relay_race).holder_id == UUID(holder.participant_id)
+
+
+def test_a_pull_answered_on_an_implausible_igt_tells_the_asker(relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+
+    _answer(holder, release, igt_ms=900_000)
+
+    assert _refusal(asker) == "holder_unresponsive"
+    _still_holds(holder)
+    assert load_team(relay_race).holder_id == UUID(holder.participant_id)
+
+
+def test_a_holder_disconnect_ends_a_pull(relay_race, mods):
+    holder, asker, _ = _pulled(relay_race, mods)
+
+    holder.disconnect()
+
+    assert _refusal(asker) == "holder_unresponsive"
+    assert _pending(relay_race) is None
+
+
+def test_a_member_out_ends_a_pull(integration_client, relay_race, mods):
+    holder, asker, _ = _pulled(relay_race, mods)
+    user = relay_race["teams"][0]["members"][0]["user"]
+
+    response = integration_client.post(
+        f"/api/races/{relay_race['race_id']}/abandon",
+        headers={"Authorization": f"Bearer {user.api_token}"},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert _refusal(asker) == "holder_unresponsive"
+    assert _pending(relay_race) is None
+
+
+def test_a_finished_team_hears_nothing_from_its_pull_timer(monkeypatch, relay_race, mods):
+    monkeypatch.setattr(relay_ws, "RELAY_RELEASE_TIMEOUT_S", 1.0)
+    _, asker, _ = _pulled(relay_race, mods)
+    patch_team(relay_race, status=ParticipantStatus.FINISHED)
+
+    time.sleep(1.3)
+
+    assert _pending(relay_race) is None
+    barrier(asker)
+    assert not [m for m in asker.skipped if m["type"] == "relay_refused"]
+
+
+def test_a_finished_team_hears_nothing_from_its_holders_answer(relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+    patch_team(relay_race, status=ParticipantStatus.FINISHED)
+
+    _answer(holder, release)
+    barrier(holder)
+
+    assert _pending(relay_race) is None
+    barrier(asker)
+    assert not [m for m in asker.skipped if m["type"] in ("relay_refused", "relay_take")]
+
+
+def test_a_failed_flip_on_a_pull_tells_the_asker(monkeypatch, relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+    armed = fail_the_next_team_commit(monkeypatch)
+
+    _answer(holder, release)
+
+    assert _refusal(asker) == "holder_unresponsive"
+    assert not armed
+    _still_holds(holder)
+    assert load_team(relay_race).holder_id == UUID(holder.participant_id)
+
+
+def test_a_pull_survives_the_askers_reconnection(integration_client, relay_race, mods):
+    holder, asker, release = _pulled(relay_race, mods)
+    member = relay_race["teams"][0]["members"][1]
+    asker.disconnect()
+    asker.close()
+    asker = mods[asker.participant_id] = RelayModClient.connect(
+        integration_client, relay_race["race_id"], member["mod_token"], member["participant_id"]
+    )
+    assert asker.auth(protocol_version="1.19")["type"] == "auth_ok"
+    _set_ready(asker)
+
+    _answer(holder, release)
+
+    take = asker.receive_until("relay_take")
+    assert load_team(relay_race).holder_id == UUID(asker.participant_id)
+    _taken(asker, take)

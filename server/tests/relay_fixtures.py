@@ -27,6 +27,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.future import select
 from sqlalchemy.orm import selectinload
@@ -502,6 +503,26 @@ def started_mods(
     for mod in mods.values():
         mod.close()
     assert not left, "a relay_take timer outlived its test"
+
+
+def lost_connection() -> OperationalError:
+    return OperationalError("statement", {}, Exception("connection lost"))
+
+
+def fail_the_next_team_commit(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """The next commit that writes a team row fails as a lost database
+    connection would, once. The returned list empties when it happened."""
+    armed = [True]
+    real_commit = AsyncSession.commit
+
+    async def commit(self: AsyncSession) -> None:
+        if armed and any(isinstance(row, RelayTeam) for row in self.dirty):
+            armed.clear()
+            raise lost_connection()
+        await real_commit(self)
+
+    monkeypatch.setattr(AsyncSession, "commit", commit)
+    return armed
 
 
 def member_view(update: Mapping[str, Any], participant_id: str) -> dict[str, Any]:
