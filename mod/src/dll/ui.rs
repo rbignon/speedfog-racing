@@ -21,7 +21,7 @@ use crate::core::item_banner::{
 };
 use crate::core::item_feed::FeedTone;
 use crate::core::protocol::{ParticipantStatus, RaceStatus};
-use crate::core::relay_view::{BlockTone, MENU_TITLE, PANEL_LABEL};
+use crate::core::relay_view::{BlockTone, MenuRow, MENU_TITLE, PANEL_LABEL};
 use crate::core::write_participant_right_text;
 use crate::profile_span;
 
@@ -694,9 +694,12 @@ impl RaceTracker {
     /// The holder's baton menu, top-centre: the title in brass, one row per
     /// teammate (name left, counter or reason in mono right; the highlighted
     /// row filled and outlined in gold with the hold bar along its bottom),
-    /// then the key hints. Every string was built on receipt (`RelayView`);
-    /// the cuts to width are cached in `bufs` and redone only when a text or
-    /// a size changes.
+    /// then the key hints. A waiting runner's team list draws in the same
+    /// block: its title, one row per member with its counter, the holder's
+    /// row highlighted with no bar, the hold bar in verdigris along the last
+    /// row's bottom while the take is offered, then its note and hint. Every
+    /// string was built on receipt (`RelayView`); the cuts to width are
+    /// cached in `bufs` and redone only when a text or a size changes.
     fn render_relay_menu(&self, ui: &hudhook::imgui::Ui, bufs: &mut RenderBuffers) {
         let now = std::time::Instant::now();
         if !self.machine.relay_menu_visible(now) {
@@ -711,13 +714,43 @@ impl RaceTracker {
 
         let c = &self.cached_colors;
         let [dw, dh] = ui.io().display_size;
+        // The team list or the holder's menu: the highlighted row carries
+        // the menu's hold bar; the list's goes under every row.
+        let list = self
+            .machine
+            .relay_team_list()
+            .filter(|_| self.machine.relay_list_open());
+        let (title, block_rows, note_text, hint, highlight, list_bar): (
+            &str,
+            &[MenuRow],
+            &str,
+            &str,
+            Option<&str>,
+            bool,
+        ) = match list {
+            Some(list) => (
+                &list.title,
+                &list.rows,
+                self.machine.relay_list_note(),
+                self.machine.relay_list_hint(now),
+                list.holder_id.as_deref(),
+                self.machine.relay_list_bar(now),
+            ),
+            None => (
+                MENU_TITLE,
+                &view.rows,
+                &view.menu_note,
+                self.machine.relay_menu_hint(),
+                self.machine.relay_menu_selected(),
+                false,
+            ),
+        };
+        let row_bar = list.is_none();
         // Under the rows, the reason there is nobody to pick takes the place
         // of the one line a team of nobody has.
-        let note = !view.menu_note.is_empty();
-        let rows = view.rows.len();
+        let note = !note_text.is_empty();
+        let rows = block_rows.len();
         let layout = relay_block_layout([dw, dh], rows + usize::from(note && rows > 0));
-        let hint = self.machine.relay_menu_hint();
-        let selected = self.machine.relay_menu_selected();
         let progress = self.machine.relay_hold_progress(now).clamp(0.0, 1.0);
 
         let shadow_color = [0.0, 0.0, 0.0, 0.9];
@@ -747,14 +780,14 @@ impl RaceTracker {
                     cuts.update_tracked(
                         CUT_TITLE,
                         ui,
-                        MENU_TITLE,
+                        title,
                         layout.text_max_width * TITLE_CUT_SHARE,
                         layout.title_px,
                         layout.title_tracking,
                     );
                 }
                 let mut rows_width = 0.0f32;
-                for (i, row) in view.rows.iter().enumerate() {
+                for (i, row) in block_rows.iter().enumerate() {
                     {
                         let _font = ui.push_font(fonts.mono);
                         ui.set_window_font_scale(mono_scale);
@@ -785,7 +818,7 @@ impl RaceTracker {
                     cuts.update(
                         CUT_LINE,
                         ui,
-                        &view.menu_note,
+                        note_text,
                         layout.text_max_width,
                         layout.line_px,
                     );
@@ -843,33 +876,40 @@ impl RaceTracker {
                     );
                 }
                 let draw = ui.get_window_draw_list();
-                for (i, row) in view.rows.iter().enumerate() {
+                let (x0, x1) = (bounds[0], bounds[2]);
+                let [tr, tg, tb, _] = c.text;
+                // The hold bar along the bottom of a row's box, its track then
+                // its fill.
+                let hold_bar = |bottom: f32, fill: [f32; 4]| {
+                    draw.add_rect(
+                        [x0, bottom - layout.bar_height],
+                        [x1, bottom],
+                        [tr, tg, tb, 0.15],
+                    )
+                    .filled(true)
+                    .build();
+                    draw.add_rect(
+                        [x0, bottom - layout.bar_height],
+                        [x0 + (x1 - x0) * progress, bottom],
+                        fill,
+                    )
+                    .filled(true)
+                    .build();
+                };
+                for (i, row) in block_rows.iter().enumerate() {
                     let top = layout.row_top(i);
-                    let (x0, x1) = (bounds[0], bounds[2]);
-                    let is_selected = selected == Some(row.participant_id.as_str());
+                    let bottom = top + layout.row_height;
+                    let is_selected = highlight == Some(row.participant_id.as_str());
                     if is_selected {
                         let [r, g, b, _] = c.gold;
-                        let bottom = top + layout.row_height;
                         draw.add_rect([x0, top], [x1, bottom], [r, g, b, 0.18])
                             .filled(true)
                             .build();
                         draw.add_rect([x0, top], [x1, bottom], [r, g, b, 0.6])
                             .build();
-                        let [tr, tg, tb, _] = c.text;
-                        draw.add_rect(
-                            [x0, bottom - layout.bar_height],
-                            [x1, bottom],
-                            [tr, tg, tb, 0.15],
-                        )
-                        .filled(true)
-                        .build();
-                        draw.add_rect(
-                            [x0, bottom - layout.bar_height],
-                            [x0 + (x1 - x0) * progress, bottom],
-                            c.gold,
-                        )
-                        .filled(true)
-                        .build();
+                    }
+                    if is_selected && row_bar {
+                        hold_bar(bottom, c.gold);
                     }
                     let color = if row.available {
                         c.text
@@ -903,6 +943,9 @@ impl RaceTracker {
                         shadow_color,
                     );
                 }
+                if list_bar && rows > 0 {
+                    hold_bar(layout.row_top(rows), c.success);
+                }
                 let _font = ui.push_font(fonts.banner_body);
                 if note {
                     ui.set_window_font_scale(layout.line_px / BANNER_BODY_ATLAS_PX);
@@ -934,8 +977,9 @@ impl RaceTracker {
     /// The waiting runner's banner, top-centre for as long as it waits (the
     /// giver's "BATON PASSED" first): the title in its tone (fog, brass,
     /// ember or verdigris), a line (pulsing on "BATON PASSED" and while the
-    /// runner returns to the Roundtable Hold), a detail and, when the detail
-    /// is the hold prompt, the hold bar under it. Same caching as the menu.
+    /// runner returns to the Roundtable Hold) and a detail. The hold prompt's
+    /// bar is the team list's, which the press opens over this banner. Same
+    /// caching as the menu.
     fn render_relay_wait(&self, ui: &hudhook::imgui::Ui, bufs: &mut RenderBuffers) {
         let now = std::time::Instant::now();
         if !self.machine.relay_wait_visible(now) {
@@ -955,8 +999,6 @@ impl RaceTracker {
         let layout = relay_block_layout([dw, dh], 0);
         let line = self.machine.relay_wait_line();
         let detail = self.machine.relay_wait_detail();
-        let hold_bar = self.machine.relay_wait_hold_bar();
-        let progress = self.machine.relay_hold_progress(now).clamp(0.0, 1.0);
         let title_color = match wait.tone {
             BlockTone::Fog => c.purple,
             BlockTone::Brass => c.gold,
@@ -1042,21 +1084,6 @@ impl RaceTracker {
                         shadow_color,
                     );
                 }
-                if hold_bar && has_detail {
-                    width = width.max(layout.menu_width);
-                    let draw = ui.get_window_draw_list();
-                    let x0 = layout.center_x - layout.menu_width * 0.5;
-                    let x1 = x0 + layout.menu_width;
-                    let y0 = layout.bar_y;
-                    let y1 = y0 + layout.bar_height;
-                    let [r, g, b, _] = c.text;
-                    draw.add_rect([x0, y0], [x1, y1], [r, g, b, 0.15])
-                        .filled(true)
-                        .build();
-                    draw.add_rect([x0, y0], [x0 + layout.menu_width * progress, y1], c.success)
-                        .filled(true)
-                        .build();
-                }
                 ui.set_window_font_scale(1.0);
                 let half = width * 0.5;
                 draw_backdrop_band(
@@ -1067,7 +1094,7 @@ impl RaceTracker {
                             layout.center_x - half,
                             layout.title_y,
                             layout.center_x + half,
-                            layout.wait_bottom(has_detail, hold_bar),
+                            layout.wait_bottom(has_detail),
                         ],
                     ),
                     c.ground,

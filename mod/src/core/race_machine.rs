@@ -1911,44 +1911,31 @@ impl RaceMachine {
             .filter(|zone| !zone.is_empty())
     }
 
-    /// The waiting banner's last line: the view's, except that a take
-    /// request in flight reads `REQUEST_TEXT` and a runner not yet ready to
-    /// take reads what keeps it from being ready instead of a hold prompt
-    /// that would do nothing: `NOT_READY_TEXT` (not at the Roundtable Hold
-    /// with both locks asserted, or a wrong save), `CHECKING_SAVE_TEXT` (only
-    /// its save's token to be judged good) or `SAVE_CHECK_FAILED_TEXT` (a
-    /// token check that cannot end by itself).
+    /// The waiting banner's last line: the view's, except that on the hold
+    /// prompt a take request in flight reads its own line ("Taking the
+    /// baton...") and a runner not yet ready to take reads what keeps it
+    /// from being ready instead of a prompt that would do nothing:
+    /// `NOT_READY_TEXT` (not at the Roundtable Hold with both locks
+    /// asserted, or a wrong save), `CHECKING_SAVE_TEXT` (only its save's
+    /// token to be judged good) or `SAVE_CHECK_FAILED_TEXT` (a token check
+    /// that cannot end by itself). Field reads only: the line not ready was
+    /// chosen from the values of the readiness (`relay_not_ready_text`).
     pub fn relay_wait_detail(&self) -> &str {
-        self.relay_wait_prompt().0
-    }
-
-    /// The waiting banner's last line and whether it is the hold prompt
-    /// itself (the hold bar goes under it), decided together. Field reads
-    /// only: the line not ready was chosen from the values of the readiness
-    /// (`relay_not_ready_text`).
-    fn relay_wait_prompt(&self) -> (&str, bool) {
         let Some(wait) = self.relay_wait_banner() else {
-            return ("", false);
+            return "";
         };
         if wait.hold_bar {
             if let Some(request) = &self.relay_request {
-                let line = request
+                return request
                     .take_line
                     .as_deref()
                     .unwrap_or(relay_view::REQUEST_TEXT);
-                return (line, false);
             }
             if self.relay_ready_sent != Some(true) {
-                return (self.relay_not_ready_text, false);
+                return self.relay_not_ready_text;
             }
         }
-        (&wait.detail, wait.hold_bar)
-    }
-
-    /// Whether the hold bar is drawn under the waiting banner: the prompt is
-    /// the hold prompt and nothing else stands in its place.
-    pub fn relay_wait_hold_bar(&self) -> bool {
-        self.relay_wait_prompt().1
+        &wait.detail
     }
 
     /// The key hint at the end of the panel's relay line: the holder's is
@@ -20325,7 +20312,6 @@ mod tests {
         let view = m.relay_view().unwrap();
         assert_eq!(view.baton_hint, "");
         assert_eq!(m.relay_baton_hint(t0), "");
-        assert!(!m.relay_wait_hold_bar());
         assert_eq!(m.relay_wait_detail(), relay_view::UNBOUND_TEXT);
         m.set_relay_key(Some("G".to_string()));
         assert!(m
@@ -21435,17 +21421,14 @@ mod tests {
         assert!(prompt.starts_with("Hold F8"), "{prompt}");
         // Not at the Roundtable Hold with both locks yet: the prompt is not offered.
         assert_eq!(m.relay_wait_detail(), NOT_READY_TEXT);
-        assert!(!m.relay_wait_hold_bar());
         m.relay_ready_sent = Some(true);
         assert_eq!(m.relay_wait_detail(), prompt);
-        assert!(m.relay_wait_hold_bar());
         // A take in flight reads its own line.
         m.relay_request = Some(RelayRequest {
             sent_at: t0,
             take_line: Some(relay_view::taking_line(None)),
         });
         assert_eq!(m.relay_wait_detail(), "Taking the baton...");
-        assert!(!m.relay_wait_hold_bar());
         // The holder's menu hint likewise, with the server's wait.
         let mut h = relay_machine("holder", t0);
         let hint = h.relay_view().unwrap().menu_hint.clone();
@@ -22403,7 +22386,6 @@ mod tests {
         let fx = go_token(&mut m, t0, 3_100, roundtable(), Some(0));
         assert!(!token_writes(&fx).is_empty() && fx.contains(&ready(false)));
         assert_eq!(m.relay_wait_detail(), CHECKING_SAVE_TEXT);
-        assert!(!m.relay_wait_hold_bar());
         let fx = go_token(&mut m, t0, 3_200, roundtable(), Some(TOKEN));
         assert_eq!(bound_sent(&fx), [TOKEN]);
         for at in (3_300..=4_000).step_by(100) {
@@ -22414,7 +22396,6 @@ mod tests {
         let fx = go_token(&mut m, t0, 4_100, roundtable(), Some(TOKEN));
         assert!(fx.contains(&ready(true)), "{fx:?}");
         assert_eq!(m.relay_wait_detail(), prompt);
-        assert!(m.relay_wait_hold_bar());
     }
 
     #[test]

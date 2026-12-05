@@ -501,8 +501,8 @@
           <li>
             <kbd>F8</kbd>: In a relay race, the baton key: when the baton is
             yours, press it to list your teammates, tap to move to the next one
-            and hold to pass; while you wait, hold it to take the baton once it
-            is free
+            and hold to pass; while you wait, press it to see your team and
+            their quotas, and hold it to take the baton
           </li>
         </ul>
       </div>

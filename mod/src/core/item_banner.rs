@@ -125,9 +125,6 @@ const MENU_WIDTH: f32 = 0.328;
 const TEXT_MAX_WIDTH: f32 = 0.7;
 /// The hold bar's height: a fraction of the display height, at least 3 px.
 const BAR_HEIGHT: f32 = 0.0042;
-/// Gap between the detail's line and the hold bar under it, in detail
-/// heights.
-const BAR_GAP: f32 = 0.8;
 /// The sizing width never exceeds this many widths per height, so an
 /// ultrawide keeps the proportions of a 16:9 screen of its height.
 const SIZING_ASPECT: f32 = 16.0 / 9.0;
@@ -152,8 +149,6 @@ pub struct RelayBlockLayout {
     /// Widest a text of the block may draw; longer is cut to it.
     pub text_max_width: f32,
     pub bar_height: f32,
-    /// Top of the hold bar the waiting banner draws under its detail.
-    pub bar_y: f32,
     pub shadow: f32,
 }
 
@@ -164,13 +159,13 @@ impl RelayBlockLayout {
         self.line_y + i as f32 * self.row_height
     }
 
-    /// Bottom of what the waiting banner draws: its hold bar's (drawn only
-    /// under a detail), else its detail's, else its line's.
-    pub fn wait_bottom(&self, detail: bool, hold_bar: bool) -> f32 {
-        match (detail, hold_bar) {
-            (true, true) => self.bar_y + self.bar_height,
-            (true, false) => self.detail_y + self.detail_px,
-            (false, _) => self.line_y + self.line_px,
+    /// Bottom of what the waiting banner draws: its detail's, else its
+    /// line's.
+    pub fn wait_bottom(&self, detail: bool) -> f32 {
+        if detail {
+            self.detail_y + self.detail_px
+        } else {
+            self.line_y + self.line_px
         }
     }
 }
@@ -204,7 +199,6 @@ pub fn relay_block_layout(display: [f32; 2], rows: usize) -> RelayBlockLayout {
         menu_width: MENU_WIDTH * unit,
         text_max_width: TEXT_MAX_WIDTH * unit,
         bar_height: (BAR_HEIGHT * dh).max(3.0),
-        bar_y: detail_y + detail_px * (BODY_LINE_HEIGHT + BAR_GAP),
         shadow: 1.0,
     }
 }
@@ -409,8 +403,6 @@ mod tests {
     #[test]
     fn the_blocks_own_rectangles_stack_without_overlap() {
         for display in [[1280.0, 720.0], [1920.0, 1080.0], [3440.0, 1440.0]] {
-            let wait = relay_block_layout(display, 0);
-            assert!(wait.bar_y > wait.detail_y + wait.detail_px);
             let menu = relay_block_layout(display, 3);
             assert_eq!(menu.row_top(0), menu.line_y);
             assert!((menu.row_top(1) - menu.row_top(0) - menu.row_height).abs() < 0.01);
@@ -448,18 +440,8 @@ mod tests {
         vec![
             [cx - half, item.icon_y, cx + half, item.bottom(true)],
             [cx - 40.0, item.icon_y, cx + 40.0, item.bottom(false)],
-            [
-                cx - half,
-                wait.title_y,
-                cx + half,
-                wait.wait_bottom(true, true),
-            ],
-            [
-                cx - 40.0,
-                wait.title_y,
-                cx + 40.0,
-                wait.wait_bottom(false, false),
-            ],
+            [cx - half, wait.title_y, cx + half, wait.wait_bottom(true)],
+            [cx - 40.0, wait.title_y, cx + 40.0, wait.wait_bottom(false)],
             relay_block_bounds(&menu, display, 4, RelayBlockWidths::default()),
         ]
     }
@@ -531,16 +513,9 @@ mod tests {
             assert!(item.bottom(false) <= item.detail_y);
             assert!(item.bottom(true) >= item.detail_y + item.detail_px);
             let wait = relay_block_layout(display, 0);
-            assert!(wait.wait_bottom(false, false) >= wait.line_y + wait.line_px);
-            assert!(wait.wait_bottom(false, false) <= wait.detail_y);
-            assert!(wait.wait_bottom(true, false) >= wait.detail_y + wait.detail_px);
-            assert!(wait.wait_bottom(true, false) <= wait.bar_y);
-            assert!(wait.wait_bottom(true, true) >= wait.bar_y + wait.bar_height);
-            // No hold bar is drawn without the detail it goes under.
-            assert_eq!(
-                wait.wait_bottom(false, true),
-                wait.wait_bottom(false, false)
-            );
+            assert!(wait.wait_bottom(false) >= wait.line_y + wait.line_px);
+            assert!(wait.wait_bottom(false) <= wait.detail_y);
+            assert!(wait.wait_bottom(true) >= wait.detail_y + wait.detail_px);
         }
     }
 }
