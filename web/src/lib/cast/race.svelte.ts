@@ -5,11 +5,12 @@ import { coalesced, needsRaceRefetch } from "$lib/relay";
 
 /**
  * The REST race a cast scene reads (`initial`, the layout's load), read again
- * on a relay race when its teams change, as the race page does
- * (`needsRaceRefetch`): a team's members, their Twitch logins and avatars and
- * its first runner live there, not on the live rows. A solo race is never
- * read again. `request` asks for a read now, for a member the scene cannot
- * name yet. Call it while the scene initialises.
+ * when its field changes, as the race page does (`needsRaceRefetch`): a solo
+ * race when its runners differ from the REST ones, a relay race when its
+ * teams change. Avatars live there, and on a relay race a team's members,
+ * their Twitch logins and its first runner, not on the live rows. `request`
+ * asks for a read now, on a relay race, for a member the scene cannot name
+ * yet. Call it while the scene initialises.
  *
  * `initial` is read reactively: a stage-following scene moves to the stage's
  * next race in place (same route, so SvelteKit keeps the page and only its
@@ -38,16 +39,14 @@ export function castRace(initial: () => RaceDetail): {
 
   $effect(() => {
     const rows = raceStore.participants;
-    const need = untrack(
-      () =>
-        race.relay_team_size != null &&
-        needsRaceRefetch({
-          isRelay: true,
-          raceStatus: raceStore.race?.status ?? race.status,
-          loaded: raceStore.race !== null,
-          rows,
-          restIds: race.participants.map((p) => p.id),
-        }),
+    const need = untrack(() =>
+      needsRaceRefetch({
+        isRelay: race.relay_team_size != null,
+        raceStatus: raceStore.race?.status ?? race.status,
+        loaded: raceStore.race !== null,
+        rows,
+        restIds: race.participants.map((p) => p.id),
+      }),
     );
     if (need) refetch.request();
   });

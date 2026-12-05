@@ -3,6 +3,14 @@ import { render } from "@testing-library/svelte";
 import { raceStore } from "$lib/stores/race.svelte";
 import { parseCastParams } from "$lib/cast/params";
 import type { WsParticipant } from "$lib/websocket";
+import { fetchRace } from "$lib/api";
+
+// The scene reads the race again when its field changes; a read nobody
+// answers keeps the other tests on the race they were handed.
+vi.mock("$lib/api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("$lib/api")>()),
+  fetchRace: vi.fn(() => new Promise(() => {})),
+}));
 
 vi.mock("$app/state", () => ({
   page: {
@@ -115,6 +123,40 @@ describe("cast duel scene: a stage hand-over", () => {
       img.getAttribute("src"),
     );
     expect(avatars).toEqual(["r-2-0.png", "r-2-1.png"]);
+  });
+});
+
+// A runner who joins after the OBS source loaded is not in the race the
+// scene was handed: it reads the race again to picture them.
+describe("cast duel scene: a runner who joins later", () => {
+  it("shows their avatar", async () => {
+    const race = (ids: number[]) => ({
+      id: "r-1",
+      name: "Race r-1",
+      status: "running",
+      started_at: new Date(Date.now() - 60_000).toISOString(),
+      participants: ids.map((i) => ({
+        id: `p-${i}`,
+        user: { twitch_avatar_url: i === 1 ? "late.png" : "early.png" },
+      })),
+      relay_team_size: null,
+      seed_total_layers: 10,
+    });
+    vi.mocked(fetchRace).mockResolvedValueOnce(race([0, 1]) as never);
+    raceStore.participants = [runner(0), runner(1)];
+    const { container } = render(DuelScene, {
+      props: {
+        data: {
+          race: race([0]),
+          castParams: parseCastParams(new URL("http://localhost/?cams=2")),
+          partnerName: null,
+        },
+      } as never,
+    });
+    await vi.waitFor(() =>
+      expect(container.querySelector('img.dav[src="late.png"]')).not.toBeNull(),
+    );
+    expect(fetchRace).toHaveBeenCalledWith("r-1");
   });
 });
 
