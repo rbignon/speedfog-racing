@@ -11,8 +11,8 @@ import {
  * `buildCastUrl`.
  */
 export interface CastUrlOpts {
-  /** Which race's scenes these are. Required for every scene but the
-   * evening ones (talk and the slates). */
+  /** Which race's scenes these are. Required for every scene but an event
+   * stage's evening scenes (talk and the slates). */
   raceId?: string;
   /** Twitch usernames wanted in POV holes 1 to 4; null (or absent) leaves
    * that hole to the scene's own join-order fallback, and "-" (`EMPTY_SEAT`)
@@ -23,17 +23,20 @@ export interface CastUrlOpts {
   cams: number;
   /** The two caster usernames for c1/c2; either half may be null. */
   casters?: [string | null, string | null];
-  /** Delay in seconds, race scenes only. 0 means no delay and is dropped. */
+  /** Delay in seconds, read by the race scenes and by the race's own evening
+   * scenes. 0 means no delay and is dropped. */
   delayS?: number;
   /** Which slot (1 to 4) is the hero POV. Read only on the `focus` scene. */
   focus?: number;
-  /** The event whose co-brand a race scene shows. Null/absent shows none. */
+  /** The event whose co-brand a race scene, or a race's own evening scene,
+   * shows. Null/absent shows none. */
   event?: string | null;
-  /** The event slug the evening scenes' path names and, with `stageKeyed`,
-   * the race scenes' path. Ignored otherwise. */
+  /** The event slug the evening scenes' path names, with `stageKey`, and,
+   * with `stageKeyed`, the race scenes' path. Ignored otherwise. */
   eventSlug?: string;
-  /** The stage key the evening scenes' path names and, with `stageKeyed`,
-   * the race scenes' path. Ignored otherwise. */
+  /** The stage key the evening scenes' path names, with `eventSlug`, and,
+   * with `stageKeyed`, the race scenes' path. Ignored otherwise: an evening
+   * scene without both is the race's own version. */
   stageKey?: string;
   /** Key the race scenes by the event stage instead of the race. The
    * evening scenes keep their path either way. */
@@ -42,32 +45,40 @@ export interface CastUrlOpts {
 
 /**
  * Build one cast scene's URL. The path is `/overlay/cast/race/<raceId>/<scene>`
- * for a race scene, `/overlay/cast/event/<eventSlug>/<stageKey>/<scene>` for
- * the evening scenes (talk and the slates) and for any race scene when
- * `stageKeyed` is set. Parameters are appended in a fixed order and
- * escaped with `encodeURIComponent`:
+ * for a race scene and for the race's own evening scenes (talk and the
+ * slates, when `eventSlug` and `stageKey` are not both set),
+ * `/overlay/cast/event/<eventSlug>/<stageKey>/<scene>` for an event stage's
+ * evening scenes and for any race scene when `stageKeyed` is set. Parameters
+ * are appended in a fixed order and escaped with `encodeURIComponent`:
  *
- * - race scenes (quad, focus, metro, duel, browser): one p<n> per POV or
- *   hero hole the scene's layout cuts (p1..p4 on quad and focus, p1..p2 on
- *   duel, none on metro and browser, which seat nobody), then focus (focus
- *   scene only), then c1 and c2 when named, then event when chosen, then
- *   cams always, then delay only when it is not 0.
- * - talk: c1, c2, cams. No seating and no delay: that scene has no runner
- *   holes, and no live feed to hold back (it re-reads the event every 30
- *   seconds, between races).
- * - the slates (intro, pause, end): nothing. They show no caster, no cam
- *   and no runner video, so the stage in the path is all they read.
+ * - race scenes (quad, focus, metro, duel, browser, teams): one p<n> per
+ *   seat the scene reads (p1..p4 on quad, focus and teams, p1..p2 on duel,
+ *   none on metro and browser, which seat nobody), then focus (focus scene
+ *   only), then c1 and c2 when named, then event when chosen, then cams
+ *   always, then delay only when it is not 0.
+ * - a race's own talk: c1, c2, event, cams, delay, like a race scene that
+ *   seats nobody: its band lists the race live.
+ * - a race's own slates: event and delay. They show no caster and no cam.
+ * - an event stage's talk: c1, c2, cams. No seating and no delay: that scene
+ *   has no runner holes, and no live feed to hold back (it re-reads the
+ *   event every 30 seconds, between races).
+ * - an event stage's slates (intro, pause, end): nothing. They show no
+ *   caster, no cam and no runner video, so the stage in the path is all they
+ *   read.
  */
 export function buildCastUrl(
   origin: string,
   scene: CastSceneId,
   opts: CastUrlOpts,
 ): string {
+  const stageEvening =
+    isEveningScene(scene) && !!opts.eventSlug && !!opts.stageKey;
+  const slate = isSlateScene(scene);
   const path =
-    isEveningScene(scene) || opts.stageKeyed
+    stageEvening || opts.stageKeyed
       ? `/overlay/cast/event/${encodeURIComponent(opts.eventSlug ?? "")}/${encodeURIComponent(opts.stageKey ?? "")}/${scene}`
       : `/overlay/cast/race/${encodeURIComponent(opts.raceId ?? "")}/${scene}`;
-  if (isSlateScene(scene)) {
+  if (slate && stageEvening) {
     return `${origin}${path}`;
   }
 
@@ -81,17 +92,17 @@ export function buildCastUrl(
     params.push(`focus=${opts.focus}`);
   }
 
-  const [c1, c2] = opts.casters ?? [null, null];
+  const [c1, c2] = slate ? [null, null] : (opts.casters ?? [null, null]);
   if (c1) params.push(`c1=${encodeURIComponent(c1)}`);
   if (c2) params.push(`c2=${encodeURIComponent(c2)}`);
 
-  if (scene !== "talk" && opts.event) {
+  if (!stageEvening && opts.event) {
     params.push(`event=${encodeURIComponent(opts.event)}`);
   }
 
-  params.push(`cams=${opts.cams}`);
+  if (!slate) params.push(`cams=${opts.cams}`);
 
-  if (scene !== "talk" && opts.delayS) {
+  if (!stageEvening && opts.delayS) {
     params.push(`delay=${opts.delayS}`);
   }
 

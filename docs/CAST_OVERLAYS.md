@@ -537,16 +537,21 @@ silently ignored. Browser reads the same parameters as metro, for the same
 reason: it seats no runner, and its `delay` only shifts the desk's clock.
 Duel reads `p1` and `p2` (its only two holes; a `p3`, `p4` or `focus` in its
 URL is silently ignored), plus `cams`, `c1`, `c2`, `delay`, `guides` and
-`event`. Talk only reads `c1`, `c2`, `cams` and `guides` (it has no runners
-to seat and no live feed to delay; see "Delay" below). The slates read none
-of them: the stage their path names is all they show. Every race scene also
-reads `follow` (see "Following a stage" below), which the evening scenes
-(talk and the slates) do not need: they are keyed by their stage already.
+`event`. An event stage's talk only reads `c1`, `c2`, `cams` and `guides`
+(it has no runners to seat and no live feed to delay; see "Delay" below), and
+its slates read none of them: the stage their path names is all they show.
+A race's own talk (see "Talk and the slates on a race" below) reads `c1`,
+`c2`, `cams`, `guides`, `event` and `delay`, and its slates `event` and
+`delay`: their band lists the race live. Every race scene also reads
+`follow` (see "Following a stage" below), which the evening scenes (talk and
+the slates) do not need: they are keyed by their stage, or by their race,
+already.
 
 A caster's name prints under their cam as the URL writes it, whether or not
 they have an account here; the talk scene alone looks the name up and, when
 it is a registered user's Twitch username, shows that user's display name
-instead.
+instead. That is an event stage's talk; a race's own talk prints the names
+as written, like the race scenes.
 
 | Param      | Meaning                                                                                                                             | Default |
 | ---------- | ----------------------------------------------------------------------------------------------------------------------------------- | ------- |
@@ -583,22 +588,26 @@ time:
 - The path names the race (`/overlay/cast/race/<id>/<scene>`), or, with
   `stageKeyed`, the event stage
   (`/overlay/cast/event/<slug>/<stage>/<scene>`, see "Following a stage"
-  below); an evening scene's path (talk or a slate) always names its
-  stage.
-- Nothing else on a slate (intro, pause, end): it shows no caster, no cam
-  and no runner, so its URL is its path alone.
+  below). An evening scene's path (talk or a slate) names the stage when
+  the panel has an event and a stage chosen, the race otherwise (its own
+  versions).
+- Nothing else on an event stage's slate (intro, pause, end): it shows no
+  caster, no cam and no runner, so its URL is its path alone. A race's own
+  slate carries `event` and `delay` alone.
 - `p1`..`p4` only for the slots actually named, `-` included (`p<n>=-`, a
   hole kept empty), and only on the scenes that seat runners: one per POV or
   hero hole the scene's layout cuts (`p1`..`p4` on quad and focus, `p1`..`p2`
   on duel, none on metro and browser).
 - `focus` only on the focus scene, and only when set.
 - `c1`/`c2` only for the casters actually named.
-- `event` only when a co-brand is chosen, race scenes only.
+- `event` only when a co-brand is chosen, on the race scenes and the
+  race's own evening scenes.
 - `cams` always, on every scene but the slates, whatever its value, even
   when it is the default of 2. `cams` changes which holes exist at all, so a saved or
   shared URL needs to say so explicitly rather than lean on a default that
   could change independently of the URL.
-- `delay` only when it is not 0, race scenes only. A delay of 0 behaves
+- `delay` only when it is not 0, on the race scenes and the race's own
+  evening scenes. A delay of 0 behaves
   exactly like no `delay` parameter at all (`parseCastParams` falls back to
   0 either way), so leaving it off the common no-delay case keeps that URL
   shorter without changing what it does.

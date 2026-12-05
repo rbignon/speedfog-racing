@@ -124,6 +124,46 @@ describe("buildCastUrl", () => {
     }
   });
 
+  // Without an event stage, the evening scenes are the race's own: they list
+  // its field live, so they carry the co-brand and the delay like the race
+  // scenes, and talk its casters and cams.
+  it("builds the race's own talk when no stage is named", () => {
+    expect(
+      buildCastUrl("https://x.tv", "talk", {
+        ...base,
+        event: "season-one",
+        delayS: 5,
+      }),
+    ).toBe(
+      "https://x.tv/overlay/cast/race/r1/talk?c1=fogcaster&c2=nightbell&event=season-one&cams=2&delay=5",
+    );
+  });
+
+  it("builds the race's own slate from the co-brand and the delay alone", () => {
+    expect(
+      buildCastUrl("https://x.tv", "intro", {
+        ...base,
+        event: "season-one",
+        delayS: 5,
+      }),
+    ).toBe("https://x.tv/overlay/cast/race/r1/intro?event=season-one&delay=5");
+    expect(buildCastUrl("https://x.tv", "end", { raceId: "r1", cams: 2 })).toBe(
+      "https://x.tv/overlay/cast/race/r1/end",
+    );
+  });
+
+  it("keeps the race version while the co-brand's stage is not picked", () => {
+    expect(
+      buildCastUrl("https://x.tv", "pause", {
+        raceId: "r1",
+        cams: 2,
+        event: "season-one",
+        eventSlug: "season-one",
+        stageKey: "",
+      }),
+    ).toBe("https://x.tv/overlay/cast/race/r1/pause?event=season-one");
+  });
+
   it("escapes a username that needs it", () => {
     const url = buildCastUrl("https://x.tv", "quad", {
       ...base,
