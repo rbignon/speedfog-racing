@@ -25,10 +25,13 @@ export function sceneStatus(read: () => SceneRace): {
     let id: ReturnType<typeof setTimeout> | undefined;
     // Fresh at once (the start can arrive long after the scene mounted),
     // then once more when the countdown ends; again if the wall clock
-    // stepped back meanwhile, the timer running on its own clock.
+    // stepped back meanwhile, the timer running on its own clock. It reads
+    // its own clock, never `now`: an effect reading what it writes runs
+    // again whenever the wall clock has moved between two runs.
     const wake = () => {
-      now = Date.now();
-      const left = start - (now - delayMs);
+      const at = Date.now();
+      now = at;
+      const left = start - (at - delayMs);
       if (left > 0) id = setTimeout(wake, left + 1);
     };
     wake();

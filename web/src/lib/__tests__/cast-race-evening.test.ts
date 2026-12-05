@@ -102,6 +102,7 @@ afterEach(() => {
   raceStore.participants = [];
   raceStore.race = null;
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 describe("a race's own intro", () => {
@@ -169,6 +170,21 @@ describe("a race's own talk", () => {
     });
     expect(container.querySelectorAll(".rank .rrow")).toHaveLength(4);
     expect(container.querySelector(".block")).toBeNull();
+  });
+
+  // sceneStatus wakes on its own timer, never on the time it writes: a
+  // wall clock that moves between two reads (a loaded machine) must not
+  // send it round again.
+  it("renders a running race on a clock that moves at every read", () => {
+    let t = Date.parse(START) + 60_000;
+    vi.spyOn(Date, "now").mockImplementation(() => (t += 1));
+    raceStore.participants = ["ana", "bob"].map((n) => runner(n));
+    const { container } = render(RaceTalk, {
+      props: {
+        data: raceData({ status: "running", started_at: START }),
+      } as never,
+    });
+    expect(container.querySelectorAll(".rank .rrow")).toHaveLength(2);
   });
 
   // In setup the server keeps a team its organizer created ahead as a row
