@@ -222,6 +222,13 @@
     color: var(--color-text-secondary);
   }
 
+  /* The band's rows fill it to the pixel (bandRows), so its title must take
+   * exactly the TITLE_RESERVE they leave: at the body's line-height it would
+   * stand 36px tall, not 24, and push the last row past the band. */
+  .band .blk-title {
+    line-height: 24px;
+  }
+
   .rows {
     display: flex;
     flex-direction: column;
