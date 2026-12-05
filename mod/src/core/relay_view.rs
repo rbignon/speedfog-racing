@@ -78,7 +78,8 @@ pub struct WaitBanner {
     pub line: String,
     /// May be empty: the drawing then draws no detail line.
     pub detail: String,
-    /// The detail is the hold prompt: the hold's progress bar goes under it.
+    /// The detail is the hold prompt. The hold's bar itself is the team
+    /// list's: a press opens the list over this banner.
     pub hold_bar: bool,
 }
 
@@ -92,6 +93,32 @@ pub struct MenuRow {
     pub available: bool,
 }
 
+/// A waiting runner's team list, opened by the baton key: who is in, where
+/// the baton is and each member's count.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TeamList {
+    /// The team's name in upper case.
+    pub title: String,
+    /// Every member still in the race, in the server's order, the runner
+    /// included ("Roger (you)"). `right` is always the counter; `available`
+    /// false dims a member not in game (offline, or not ready and not the
+    /// holder); the runner's own row is never dimmed.
+    pub rows: Vec<MenuRow>,
+    /// The row highlighted as where the baton is; `None` for a free baton
+    /// nobody holds.
+    pub holder_id: Option<String>,
+    /// Why the runner cannot take the baton however long it waits (no fresh
+    /// save, at the cap), or empty.
+    pub lasting_note: String,
+    /// The offline holder's countdown ("The baton can be taken in 42 s"), or
+    /// empty.
+    pub wait_note: String,
+    /// The hint while the take is offered.
+    pub take_hint: String,
+    /// The hint otherwise.
+    pub close_hint: String,
+}
+
 /// Everything the overlay says about a relay runner's baton. The default is
 /// the empty view: the renderer draws no relay line, banner or menu.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -102,12 +129,17 @@ pub struct RelayView {
     pub own_count: String,
     /// The key hint at the end of that line ("F8 pass", "F8 take"), or empty.
     pub baton_hint: String,
+    /// A waiting runner's hint when the key would only show the team ("F8
+    /// team"), or empty.
+    pub list_hint: String,
     pub wait: Option<WaitBanner>,
     /// The menu's teammates, in the server's order; drawn while it is open.
     pub rows: Vec<MenuRow>,
     pub menu_hint: String,
     /// Why the menu has nobody to pick, or empty.
     pub menu_note: String,
+    /// A waiting runner's team list; `None` for the holder.
+    pub team: Option<TeamList>,
 }
 
 fn gone(status: ParticipantStatus) -> bool {
@@ -261,6 +293,62 @@ fn holder_view(
     view
 }
 
+/// The team list of a waiting runner (`TeamList`).
+fn team_list(
+    info: &RelayInfo,
+    me: &str,
+    me_entry: Option<&RelayMember>,
+    free_in: Option<u32>,
+    key: Option<&str>,
+) -> TeamList {
+    let holder_id = info.holder_id.as_deref();
+    let rows = info
+        .members
+        .iter()
+        .filter(|m| !gone(m.status))
+        .map(|m| {
+            let mine = m.participant_id == me;
+            let name = name_of(m);
+            let holder = holder_id == Some(m.participant_id.as_str());
+            MenuRow {
+                participant_id: m.participant_id.clone(),
+                name: if mine {
+                    format!("{name} (you)")
+                } else {
+                    name.to_string()
+                },
+                right: counter(m, info.cap),
+                available: mine || (m.online && (m.ready || holder)),
+            }
+        })
+        .collect();
+    // The free baton's order of refusals: not validated, then at the cap.
+    let lasting_note = match me_entry {
+        Some(m) if !m.validated => "No fresh save: you cannot take the baton.",
+        Some(m) if m.zones >= info.cap => AT_CAP_TEXT,
+        _ => "",
+    }
+    .to_string();
+    let offline = !info.holder_online && holder_id.is_some_and(|id| id != me);
+    let wait_note = match free_in {
+        Some(secs) if offline && secs > 0 => format!("The baton can be taken in {secs} s"),
+        _ => String::new(),
+    };
+    let close_hint = format!("closes by itself after {} s", MENU_AUTO_CLOSE.as_secs());
+    TeamList {
+        title: info.team_name.to_uppercase(),
+        rows,
+        holder_id: holder_id.map(str::to_owned),
+        lasting_note,
+        wait_note,
+        take_hint: match key {
+            Some(key) => format!("hold {key} to take the baton   {close_hint}"),
+            None => UNBOUND_TEXT.to_string(),
+        },
+        close_hint,
+    }
+}
+
 fn waiting_view(
     info: &RelayInfo,
     me: &str,
@@ -294,6 +382,9 @@ fn waiting_view(
     let quota = capped && me_entry.is_some_and(|m| m.validated);
     let mut view = RelayView {
         own_count: own_counter(me_entry, info.cap),
+        baton_hint: key.map(|key| format!("{key} take")).unwrap_or_default(),
+        list_hint: key.map(|key| format!("{key} team")).unwrap_or_default(),
+        team: Some(team_list(info, me, me_entry, free_in, key)),
         ..RelayView::default()
     };
     if free {
@@ -321,9 +412,6 @@ fn waiting_view(
             }
             None => (String::new(), false),
         };
-        if let (true, Some(key)) = (hold_bar, key) {
-            view.baton_hint = format!("{key} take");
-        }
         let line = if info.holder_id.is_none() {
             "The holder left the race".to_string()
         } else if !info.holder_online && !holder_is_me {
@@ -449,9 +537,10 @@ mod tests {
         );
         assert_eq!(w.line, "Kahleeya is in Leyndell, Royal Capital");
         assert_eq!(w.detail, "");
+        // The machine shows the take hint only while the take is offered.
         assert_eq!(
             (v.own_count.as_str(), v.baton_hint.as_str()),
-            ("you 2/5 zones", "")
+            ("you 2/5 zones", "F8 take")
         );
     }
 
@@ -789,7 +878,10 @@ mod tests {
             (detail, bar),
             ("No fresh save: you cannot take the baton.", false)
         );
-        assert_eq!(v.baton_hint, "");
+        assert_eq!(
+            v.team.unwrap().lasting_note,
+            "No fresh save: you cannot take the baton."
+        );
     }
 
     #[test]
@@ -903,6 +995,161 @@ mod tests {
     }
 
     #[test]
+    fn the_team_list_shows_every_member_still_in_with_their_counter() {
+        let view = build(
+            &info("waiting", true, None),
+            RelayRole::Waiting,
+            "p1",
+            None,
+            Some("F8"),
+        );
+        let list = view.team.unwrap();
+        assert_eq!(list.title, "BLUE TEAM");
+        let rows: Vec<_> = list
+            .rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.right.as_str(), r.available))
+            .collect();
+        assert_eq!(
+            rows,
+            [
+                ("Roger (you)", "2/5 zones", true),
+                ("Kahleeya", "3/5 zones", true),
+                ("Gordychou", "1/5 zones", true),
+                ("wospince", "5/5 zones", true),
+                ("Linlin_Tv", "0/5 zones", false),
+            ]
+        );
+        assert_eq!(list.holder_id.as_deref(), Some("p2"));
+        assert_eq!(
+            list.take_hint,
+            "hold F8 to take the baton   closes by itself after 5 s"
+        );
+        assert_eq!(list.close_hint, "closes by itself after 5 s");
+        assert_eq!(
+            (list.lasting_note.as_str(), list.wait_note.as_str()),
+            ("", "")
+        );
+    }
+
+    #[test]
+    fn the_team_list_dims_who_is_not_in_game_but_never_the_holder_or_the_runner() {
+        let mut i = info("waiting", true, None);
+        // The holder's echo reads not ready while it plays; the runner's own
+        // echo is not authoritative about it.
+        member(&mut i, "p2").ready = false;
+        member(&mut i, "p1").ready = false;
+        member(&mut i, "p3").ready = false;
+        let list = build(&i, RelayRole::Waiting, "p1", None, Some("F8"))
+            .team
+            .unwrap();
+        let dimmed: Vec<_> = list
+            .rows
+            .iter()
+            .filter(|r| !r.available)
+            .map(|r| r.participant_id.as_str())
+            .collect();
+        assert_eq!(dimmed, ["p3", "p5"]);
+        // An offline holder is dimmed like anyone offline.
+        let list = build(
+            &info("waiting", false, Some(30)),
+            RelayRole::Waiting,
+            "p1",
+            Some(30),
+            Some("F8"),
+        )
+        .team
+        .unwrap();
+        assert!(!list.rows[1].available);
+    }
+
+    #[test]
+    fn out_members_are_left_out_of_the_team_list() {
+        let mut i = info("waiting", true, None);
+        member(&mut i, "p3").status = ParticipantStatus::Abandoned;
+        let list = build(&i, RelayRole::Waiting, "p1", None, Some("F8"))
+            .team
+            .unwrap();
+        let ids: Vec<_> = list
+            .rows
+            .iter()
+            .map(|r| r.participant_id.as_str())
+            .collect();
+        assert_eq!(ids, ["p1", "p2", "p4", "p5"]);
+    }
+
+    #[test]
+    fn the_team_list_notes_why_nothing_can_be_taken() {
+        let note = |i: &RelayInfo, free_in: Option<u32>| {
+            let list = build(i, RelayRole::Waiting, "p1", free_in, Some("F8"))
+                .team
+                .unwrap();
+            (list.lasting_note, list.wait_note)
+        };
+        let mut i = info("waiting", true, None);
+        member(&mut i, "p1").validated = false;
+        member(&mut i, "p1").zones = 5;
+        assert_eq!(
+            note(&i, None),
+            (
+                "No fresh save: you cannot take the baton.".to_string(),
+                String::new()
+            )
+        );
+        member(&mut i, "p1").validated = true;
+        assert_eq!(note(&i, None), (AT_CAP_TEXT.to_string(), String::new()));
+        let i = info("waiting", false, Some(42));
+        assert_eq!(
+            note(&i, Some(42)),
+            (String::new(), "The baton can be taken in 42 s".to_string())
+        );
+        // Free: nothing to wait for.
+        let i = info("waiting", false, Some(0));
+        assert_eq!(note(&i, Some(0)), (String::new(), String::new()));
+    }
+
+    #[test]
+    fn a_free_baton_with_nobody_holding_it_highlights_nobody() {
+        let mut i = info("waiting", false, Some(0));
+        i.holder_id = None;
+        let list = build(&i, RelayRole::Waiting, "p1", Some(0), Some("F8"))
+            .team
+            .unwrap();
+        assert_eq!(list.holder_id, None);
+    }
+
+    #[test]
+    fn the_holder_has_no_team_list() {
+        let view = build(
+            &info("holder", true, None),
+            RelayRole::Holder,
+            "p2",
+            None,
+            Some("F8"),
+        );
+        assert!(view.team.is_none());
+        assert_eq!(view.list_hint, "");
+    }
+
+    #[test]
+    fn the_waiting_hints_read_take_and_team() {
+        for (online, free_in) in [(true, None), (false, Some(30)), (false, Some(0))] {
+            let i = info("waiting", online, free_in);
+            let view = build(&i, RelayRole::Waiting, "p1", free_in, Some("F8"));
+            assert_eq!(
+                (view.baton_hint.as_str(), view.list_hint.as_str()),
+                ("F8 take", "F8 team")
+            );
+            let view = build(&i, RelayRole::Waiting, "p1", free_in, None);
+            assert_eq!(
+                (view.baton_hint.as_str(), view.list_hint.as_str()),
+                ("", "")
+            );
+            assert_eq!(view.team.unwrap().take_hint, UNBOUND_TEXT);
+        }
+    }
+
+    #[test]
     fn no_string_carries_a_banned_separator() {
         let mut views = Vec::new();
         for (role, online, free_in) in [
@@ -926,8 +1173,24 @@ mod tests {
             ));
         }
         for v in views {
-            let mut all = vec![v.own_count, v.baton_hint, v.menu_hint, v.menu_note];
+            let mut all = vec![
+                v.own_count,
+                v.baton_hint,
+                v.menu_hint,
+                v.menu_note,
+                v.list_hint,
+            ];
             all.extend(v.rows.into_iter().flat_map(|r| [r.name, r.right]));
+            if let Some(t) = v.team {
+                all.extend([
+                    t.title,
+                    t.lasting_note,
+                    t.wait_note,
+                    t.take_hint,
+                    t.close_hint,
+                ]);
+                all.extend(t.rows.into_iter().flat_map(|r| [r.name, r.right]));
+            }
             if let Some(w) = v.wait {
                 all.extend([w.title, w.line, w.detail]);
             }
@@ -949,7 +1212,11 @@ mod tests {
                 v.baton_hint.clone(),
                 v.menu_hint.clone(),
                 v.menu_note.clone(),
+                v.list_hint.clone(),
             ];
+            if let Some(t) = &v.team {
+                all.extend([t.take_hint.clone(), t.close_hint.clone()]);
+            }
             if let Some(w) = &v.wait {
                 all.extend([w.title.clone(), w.line.clone(), w.detail.clone()]);
             }
@@ -996,6 +1263,13 @@ mod tests {
             Some("G"),
         );
         assert_eq!(free.baton_hint, "G take");
+        assert_eq!(free.list_hint, "G team");
+        assert!(free
+            .team
+            .as_ref()
+            .unwrap()
+            .take_hint
+            .starts_with("hold G to take"));
         assert!(free.wait.as_ref().unwrap().detail.starts_with("Hold G "));
         assert_eq!(holder.baton_hint, "G pass");
         assert!(holder.menu_hint.starts_with("G next   hold G to pass"));

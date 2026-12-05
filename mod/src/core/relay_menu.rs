@@ -1,9 +1,10 @@
 //! Relay races: the baton key. One key does everything: the holder's press
 //! opens a menu of the teammates, a tap moves the highlight, a hold of
-//! `HOLD_TO_CONFIRM` confirms it; a waiting runner holds the same key to take
-//! a free baton. Pure: the shell feeds the key's state every frame and the
-//! machine (`RaceMachine::maintain_relay_key`) decides what a key event is
-//! worth. Nothing is drawn here.
+//! `HOLD_TO_CONFIRM` confirms it; a waiting runner's press opens the team
+//! list, a hold of the same length takes the baton, a tap closes the list.
+//! Pure: the shell feeds the key's state every frame and the machine
+//! (`RaceMachine::maintain_relay_key`) decides what a key event is worth.
+//! Nothing is drawn here.
 
 use std::time::{Duration, Instant};
 
@@ -37,58 +38,143 @@ pub fn key_level(raw_down: bool, heard: impl FnOnce() -> bool, stale: &mut bool)
     (true, false)
 }
 
-/// A key held down for `HOLD_TO_CONFIRM`.
-#[derive(Debug, Default)]
-pub struct HoldKey {
-    since: Option<Instant>,
-    fired: bool,
-    /// The key was already down when the hold became possible: it must be
-    /// released before a new hold counts.
-    blocked: bool,
+/// What a frame of a waiting runner's team list produced.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListEvent {
+    None,
+    /// A press opened the list.
+    Opened,
+    /// A hold of `HOLD_TO_CONFIRM` takes the baton; the list stays open.
+    Take,
+    /// A tap or the auto-close closed the list.
+    Closed,
 }
 
-impl HoldKey {
-    /// Feed the key's state for this frame (repeated downs are the same
-    /// hold). True once per hold, on the first frame the key has been down
-    /// `HOLD_TO_CONFIRM`; a release arms it again.
-    pub fn update(&mut self, down: bool, now: Instant) -> bool {
+/// A waiting runner's team list: its state only, the view owns the rows.
+/// A press opens it; a hold of `HOLD_TO_CONFIRM` takes the baton when the
+/// take is offered for the whole hold; a tap on the open list closes it.
+#[derive(Debug, Default)]
+pub struct TeamListTimer {
+    open: bool,
+    /// The press in progress started at.
+    pressed_at: Option<Instant>,
+    /// The press in progress can no longer take: the take was not offered
+    /// when it began or stopped being offered during it, or it took.
+    spent: bool,
+    /// The press in progress opened the list: its release is no tap.
+    opening: bool,
+    /// The key was down when the list became impossible or was closed under
+    /// it: ignored until released.
+    blocked: bool,
+    last_input: Option<Instant>,
+}
+
+impl TeamListTimer {
+    /// Feed the key's state, whether the take is `offered` this frame, and
+    /// whether the list is `keep_open` (a request in flight: no auto-close).
+    /// A press on the closed list opens it, and a press held
+    /// `HOLD_TO_CONFIRM` while offered from its start gives `Take` once,
+    /// the opening press included. A release before `HOLD_TO_CONFIRM` of a
+    /// press that did not open the list is a tap and closes it, offered or
+    /// not. With the key up it closes `MENU_AUTO_CLOSE` after the last press
+    /// or release.
+    pub fn update(
+        &mut self,
+        down: bool,
+        offered: bool,
+        keep_open: bool,
+        now: Instant,
+    ) -> ListEvent {
         if self.blocked {
             if down {
-                return false;
+                return ListEvent::None;
             }
             self.blocked = false;
         }
-        if !down {
-            self.since = None;
-            self.fired = false;
-            return false;
+        match (down, self.pressed_at) {
+            (true, None) => {
+                self.pressed_at = Some(now);
+                self.spent = !offered;
+                self.last_input = Some(now);
+                self.opening = !self.open;
+                if !self.open {
+                    self.open = true;
+                    return ListEvent::Opened;
+                }
+            }
+            (true, Some(since)) => {
+                if !self.spent {
+                    if !offered {
+                        self.spent = true;
+                    } else if now.saturating_duration_since(since) >= HOLD_TO_CONFIRM {
+                        self.spent = true;
+                        return ListEvent::Take;
+                    }
+                }
+            }
+            (false, Some(since)) => {
+                self.pressed_at = None;
+                self.last_input = Some(now);
+                let opening = std::mem::take(&mut self.opening);
+                let tap = now.saturating_duration_since(since) < HOLD_TO_CONFIRM;
+                if self.open && tap && !opening {
+                    self.close();
+                    return ListEvent::Closed;
+                }
+            }
+            (false, None) => {
+                if self.open
+                    && !keep_open
+                    && self
+                        .last_input
+                        .is_some_and(|at| now.saturating_duration_since(at) >= MENU_AUTO_CLOSE)
+                {
+                    self.close();
+                    return ListEvent::Closed;
+                }
+            }
         }
-        let since = *self.since.get_or_insert(now);
-        if !self.fired && now.saturating_duration_since(since) >= HOLD_TO_CONFIRM {
-            self.fired = true;
-            return true;
-        }
-        false
+        ListEvent::None
     }
 
-    /// How far the hold is, 0 to 1.
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    /// How far the taking hold is, 0 to 1: 0 unless the press in progress
+    /// can still take.
     pub fn progress(&self, now: Instant) -> f32 {
-        self.since.map_or(0.0, |since| {
-            (now.saturating_duration_since(since).as_secs_f32() / HOLD_TO_CONFIRM.as_secs_f32())
-                .min(1.0)
-        })
+        match self.pressed_at {
+            Some(since) if self.open && !self.spent => {
+                (now.saturating_duration_since(since).as_secs_f32() / HOLD_TO_CONFIRM.as_secs_f32())
+                    .min(1.0)
+            }
+            _ => 0.0,
+        }
     }
 
-    pub fn reset(&mut self) {
+    /// Close the list. A press in progress is ignored until released: a
+    /// key still held never reopens what was just closed under it.
+    pub fn close(&mut self) {
+        let held = self.pressed_at.is_some();
         *self = Self::default();
+        self.blocked = held;
     }
 
-    /// The hold is not possible now: forget it, and when the key is `down`
-    /// ignore that press until it is released (a hold that started before
-    /// it became possible never counts).
+    /// The list is not possible now: close it, and when the key is `down`
+    /// ignore that press until it is released.
     pub fn suspend(&mut self, down: bool) {
-        self.reset();
+        self.close();
         self.blocked = down;
+    }
+
+    /// The press in progress is dropped as if it never was: no tap, no
+    /// take, and the auto-close keeps counting from the last real input.
+    /// For a key the shell cut short (the game lost the focus).
+    pub fn cancel_press(&mut self) {
+        self.pressed_at = None;
+        self.spent = false;
+        self.opening = false;
     }
 }
 
@@ -404,44 +490,207 @@ mod tests {
         assert_eq!(menu.update(false, 2, t0 + ms(5100)), MenuEvent::Closed);
     }
 
-    #[test]
-    fn the_bar_fills_over_the_hold() {
-        let t0 = Instant::now();
-        let mut key = HoldKey::default();
-        assert!(!key.update(true, t0));
-        assert!((key.progress(t0 + ms(500)) - 0.5).abs() < 0.01);
-        assert!(key.update(true, t0 + ms(1000)));
-        assert!(!key.update(true, t0 + ms(1500))); // once per hold
-        key.update(false, t0 + ms(1600));
-        assert_eq!(key.progress(t0 + ms(1700)), 0.0);
+    /// Feeds a list `(down, offered, keep_open)` from `from` to `to`
+    /// every 100 ms, the events and when.
+    fn feed(
+        list: &mut TeamListTimer,
+        t0: Instant,
+        from: u64,
+        to: u64,
+        down: bool,
+        offered: bool,
+    ) -> Vec<(u64, ListEvent)> {
+        (from..=to)
+            .step_by(100)
+            .map(|at| (at, list.update(down, offered, false, t0 + ms(at))))
+            .filter(|(_, e)| *e != ListEvent::None)
+            .collect()
     }
 
     #[test]
-    fn a_hold_released_just_short_confirms_nothing_and_a_full_one_does() {
+    fn a_press_opens_the_list_and_its_release_keeps_it_open() {
         let t0 = Instant::now();
-        let mut key = HoldKey::default();
-        key.update(true, t0);
-        assert!(!key.update(true, t0 + ms(999)));
-        assert!(!key.update(false, t0 + ms(999)));
-        // A new hold starts from its own press.
-        assert!(!key.update(true, t0 + ms(1500)));
-        assert!(key.update(true, t0 + ms(2500)));
+        let mut list = TeamListTimer::default();
+        assert_eq!(
+            feed(&mut list, t0, 0, 200, true, false),
+            [(0, ListEvent::Opened)]
+        );
+        assert_eq!(
+            list.update(false, false, false, t0 + ms(300)),
+            ListEvent::None
+        );
+        assert!(list.is_open());
     }
 
     #[test]
-    fn a_hold_started_while_suspended_counts_only_after_a_release() {
+    fn a_tap_on_the_open_list_closes_it() {
         let t0 = Instant::now();
-        let mut key = HoldKey::default();
-        key.suspend(true);
-        assert!(!key.update(true, t0));
-        assert!(!key.update(true, t0 + ms(5000)), "held from before");
-        key.update(false, t0 + ms(5100));
-        key.update(true, t0 + ms(5200));
-        assert!(key.update(true, t0 + ms(6200)));
-        // Suspended with the key up: the next press counts at once.
-        key.suspend(false);
-        key.update(true, t0 + ms(7000));
-        assert!(key.update(true, t0 + ms(8000)));
+        let mut list = TeamListTimer::default();
+        list.update(true, true, false, t0);
+        list.update(false, true, false, t0 + ms(100));
+        assert!(feed(&mut list, t0, 1_000, 1_900, true, true).is_empty());
+        assert_eq!(
+            list.update(false, true, false, t0 + ms(1_950)),
+            ListEvent::Closed
+        );
+        assert!(!list.is_open());
+        // Nothing offered: a tap still closes it.
+        list.update(true, false, false, t0 + ms(3_000));
+        list.update(false, false, false, t0 + ms(3_100));
+        list.update(true, false, false, t0 + ms(3_500));
+        assert_eq!(
+            list.update(false, false, false, t0 + ms(3_600)),
+            ListEvent::Closed
+        );
+    }
+
+    #[test]
+    fn the_list_closes_by_itself_after_5_s_unless_kept_open() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, false, false, t0);
+        list.update(false, false, false, t0 + ms(100));
+        assert_eq!(
+            list.update(false, false, false, t0 + ms(5_099)),
+            ListEvent::None
+        );
+        assert_eq!(
+            list.update(false, false, false, t0 + ms(5_100)),
+            ListEvent::Closed
+        );
+        assert!(!list.is_open());
+        // Kept open (a request in flight), then closed once it no longer is.
+        list.update(true, false, false, t0 + ms(6_000));
+        list.update(false, false, false, t0 + ms(6_100));
+        assert_eq!(
+            list.update(false, false, true, t0 + ms(11_100)),
+            ListEvent::None
+        );
+        assert_eq!(
+            list.update(false, false, true, t0 + ms(20_000)),
+            ListEvent::None
+        );
+        assert!(list.is_open(), "kept open");
+        assert_eq!(
+            list.update(false, false, false, t0 + ms(20_100)),
+            ListEvent::Closed
+        );
+    }
+
+    #[test]
+    fn holding_the_opening_press_1_s_takes_when_offered() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        assert_eq!(
+            feed(&mut list, t0, 0, 2_000, true, true),
+            [(0, ListEvent::Opened), (1_000, ListEvent::Take)]
+        );
+        assert!((list.progress(t0 + ms(2_000)) - 0.0).abs() < 0.01, "spent");
+        // The release of a hold that took keeps the list open.
+        assert_eq!(
+            list.update(false, true, false, t0 + ms(2_100)),
+            ListEvent::None
+        );
+        assert!(list.is_open());
+    }
+
+    #[test]
+    fn a_later_press_held_1_s_takes() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, false, false, t0);
+        list.update(false, false, false, t0 + ms(100));
+        list.update(true, true, false, t0 + ms(1_000));
+        assert!((list.progress(t0 + ms(1_500)) - 0.5).abs() < 0.01);
+        assert_eq!(
+            feed(&mut list, t0, 1_100, 2_500, true, true),
+            [(2_000, ListEvent::Take)]
+        );
+        assert_eq!(
+            list.update(false, true, false, t0 + ms(2_600)),
+            ListEvent::None
+        );
+        assert!(list.is_open());
+    }
+
+    #[test]
+    fn a_press_begun_while_nothing_was_offered_never_takes() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, false, false, t0);
+        // Offered from 500 on: the press began before.
+        assert!(feed(&mut list, t0, 500, 3_000, true, true).is_empty());
+        assert_eq!(list.progress(t0 + ms(3_000)), 0.0);
+        list.update(false, true, false, t0 + ms(3_100));
+        // The next press does.
+        assert_eq!(
+            feed(&mut list, t0, 3_200, 4_200, true, true),
+            [(4_200, ListEvent::Take)]
+        );
+    }
+
+    #[test]
+    fn a_press_whose_offer_goes_is_spent() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, true, false, t0);
+        list.update(true, false, false, t0 + ms(500));
+        // Back on, too late: the press is spent.
+        assert!(feed(&mut list, t0, 600, 2_000, true, true).is_empty());
+        assert_eq!(list.progress(t0 + ms(2_000)), 0.0);
+        assert_eq!(
+            list.update(false, true, false, t0 + ms(2_100)),
+            ListEvent::None
+        );
+        assert!(list.is_open());
+    }
+
+    #[test]
+    fn a_cancelled_press_neither_takes_nor_taps() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, true, false, t0);
+        list.update(false, true, false, t0 + ms(100));
+        list.update(true, true, false, t0 + ms(1_000));
+        list.cancel_press();
+        assert_eq!(
+            list.update(false, true, false, t0 + ms(1_100)),
+            ListEvent::None
+        );
+        assert!(list.is_open(), "no tap");
+        list.update(true, true, false, t0 + ms(1_200));
+        list.cancel_press();
+        assert!(feed(&mut list, t0, 1_300, 1_300, false, true).is_empty());
+        assert!(list.is_open());
+    }
+
+    #[test]
+    fn suspend_ignores_a_press_already_down() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.suspend(true);
+        assert!(feed(&mut list, t0, 0, 3_000, true, true).is_empty());
+        assert!(!list.is_open());
+        list.update(false, true, false, t0 + ms(3_100));
+        assert_eq!(
+            list.update(true, true, false, t0 + ms(3_200)),
+            ListEvent::Opened
+        );
+    }
+
+    #[test]
+    fn a_list_closed_under_a_held_key_stays_closed_until_it_is_released() {
+        let t0 = Instant::now();
+        let mut list = TeamListTimer::default();
+        list.update(true, true, false, t0);
+        list.close();
+        assert!(feed(&mut list, t0, 100, 2_000, true, true).is_empty());
+        assert!(!list.is_open());
+        list.update(false, true, false, t0 + ms(2_100));
+        assert_eq!(
+            list.update(true, true, false, t0 + ms(2_200)),
+            ListEvent::Opened
+        );
     }
 
     #[test]

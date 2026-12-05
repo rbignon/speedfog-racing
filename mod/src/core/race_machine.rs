@@ -34,7 +34,7 @@ use crate::core::relay::{
 use crate::core::relay_apply::ApplyEnd;
 use crate::core::relay_capture;
 use crate::core::relay_loot::{self, LootOutcome, LootQueue};
-use crate::core::relay_menu::{self, HandoffMenu, HoldKey, MenuEvent, MenuRow};
+use crate::core::relay_menu::{self, HandoffMenu, ListEvent, MenuEvent, MenuRow, TeamListTimer};
 use crate::core::relay_music::{self, FlagSet, Held};
 use crate::core::relay_token::{self, Verdict};
 use crate::core::relay_view::{self, BlockTone, RelayView, WaitBanner};
@@ -923,8 +923,9 @@ pub struct RaceMachine {
     relay_key_label: Option<String>,
     /// The holder's menu (its key state; the list is `relay_rows`).
     relay_menu: HandoffMenu,
-    /// A waiting runner's hold on the key to take a free baton.
-    relay_hold: HoldKey,
+    /// A waiting runner's team list (its key state; the rows are the
+    /// view's `team`).
+    relay_list: TeamListTimer,
     /// A handoff or take request sent and not answered yet (by a release, a
     /// take or a refusal); forgotten after its `timeout()`. Blocks a second
     /// request meanwhile.
@@ -1241,7 +1242,7 @@ impl RaceMachine {
             relay_key_label: Some("F8".to_string()),
             relay_eligible: 0,
             relay_menu: HandoffMenu::default(),
-            relay_hold: HoldKey::default(),
+            relay_list: TeamListTimer::default(),
             relay_request: None,
             relay_token_verdict: None,
             relay_token_settled: false,
@@ -1701,13 +1702,70 @@ impl RaceMachine {
     }
 
     /// How far the confirming hold of the baton key is, 0 to 1: the menu's
-    /// when it is open, else a waiting runner's on a free baton.
+    /// when it is open, else the team list's.
     pub fn relay_hold_progress(&self, now: Instant) -> f32 {
         if self.relay_menu.is_open() {
             self.relay_menu.progress(now)
         } else {
-            self.relay_hold.progress(now)
+            self.relay_list.progress(now)
         }
+    }
+
+    /// A waiting runner's team list is open (and its view built: a runner
+    /// who no longer waits has none).
+    pub fn relay_list_open(&self) -> bool {
+        self.relay_list.is_open() && self.relay_team_list().is_some()
+    }
+
+    /// A waiting runner's team list as the view built it; `None` for the
+    /// holder or without relay.
+    pub fn relay_team_list(&self) -> Option<&relay_view::TeamList> {
+        self.relay_view.as_ref()?.team.as_ref()
+    }
+
+    /// The team list's note: why nothing can be taken, empty when the take
+    /// is offered. The lasting reasons first (no fresh save, the cap), then
+    /// nothing while a request is in flight (the hint says it), then what
+    /// keeps the runner from being ready (`relay_not_ready_text`), then the
+    /// offline holder's countdown. Field reads only.
+    pub fn relay_list_note(&self) -> &str {
+        let Some(list) = self.relay_team_list() else {
+            return "";
+        };
+        if !list.lasting_note.is_empty() {
+            &list.lasting_note
+        } else if self.relay_request.is_some() {
+            ""
+        } else if self.relay_ready_sent != Some(true) {
+            self.relay_not_ready_text
+        } else {
+            &list.wait_note
+        }
+    }
+
+    /// The team list's hint: the line of a take in flight, the take hint
+    /// while the take is offered, else the auto-close.
+    pub fn relay_list_hint(&self, now: Instant) -> &str {
+        if let Some(line) = self
+            .relay_request
+            .as_ref()
+            .and_then(|request| request.take_line.as_deref())
+        {
+            return line;
+        }
+        let Some(list) = self.relay_team_list() else {
+            return "";
+        };
+        if self.relay_take_offered(now) {
+            &list.take_hint
+        } else {
+            &list.close_hint
+        }
+    }
+
+    /// The team list draws its hold bar: the take is offered.
+    pub fn relay_list_bar(&self, now: Instant) -> bool {
+        self.relay_take_offered(now)
     }
 
     /// Seconds before the baton can be taken, counted down from the
@@ -1752,6 +1810,7 @@ impl RaceMachine {
         self.relay_wait_banner().is_some()
             && (self.relay_passed_banner.is_some() || self.frame_snapshot.position_readable)
             && !self.relay_menu.is_open()
+            && !self.relay_list_open()
             && self.item_banner().is_none()
             && !self.is_countdown_active(now)
     }
@@ -1805,10 +1864,11 @@ impl RaceMachine {
         relay_view::pulse_alpha(now.saturating_duration_since(since))
     }
 
-    /// The holder's menu is on screen: it wins over the item banner (the
-    /// drawing skips that banner meanwhile) and yields to the countdown.
+    /// The holder's menu or a waiting runner's team list is on screen: it
+    /// wins over the item banner (the drawing skips that banner meanwhile)
+    /// and yields to the countdown.
     pub fn relay_menu_visible(&self, now: Instant) -> bool {
-        self.relay_menu.is_open() && !self.is_countdown_active(now)
+        (self.relay_menu.is_open() || self.relay_list_open()) && !self.is_countdown_active(now)
     }
 
     /// What a leaderboard row says of its team's baton (`relay_view::row_holder`);
@@ -1891,19 +1951,23 @@ impl RaceMachine {
         self.relay_wait_prompt().1
     }
 
-    /// The key hint at the end of the panel's relay line: the view's, except that
-    /// the take hint is shown only while the take is offered (not while the
-    /// banner says what keeps the runner from being ready, or "Waiting for
-    /// the server").
+    /// The key hint at the end of the panel's relay line: the holder's is
+    /// the view's; a waiting runner's is the take hint while the take is
+    /// offered, nothing while a request is in flight, else the team list's
+    /// ("F8 team"): the key always does something.
     pub fn relay_baton_hint(&self, now: Instant) -> &str {
         let Some(view) = self.relay_view.as_ref() else {
             return "";
         };
-        let take_hint = view.wait.as_ref().is_some_and(|wait| wait.hold_bar);
-        if take_hint && !self.relay_take_offered(now) {
-            return "";
+        if view.team.is_none() {
+            &view.baton_hint
+        } else if self.relay_request.is_some() {
+            ""
+        } else if self.relay_take_offered(now) {
+            &view.baton_hint
+        } else {
+            &view.list_hint
         }
-        &view.baton_hint
     }
 
     /// The menu's key hints: the view's, or `REQUEST_TEXT` while a handoff
@@ -1946,6 +2010,13 @@ impl RaceMachine {
             && self.relay_release.is_none()
             && self.relay_request.is_none()
             && !self.is_countdown_active(now)
+    }
+
+    /// The team list may open: the runner waits in a relay being played,
+    /// past the countdown, no take in progress. Whatever the baton's state:
+    /// the list is also the team's counts.
+    fn relay_list_possible(&self, now: Instant) -> bool {
+        self.relay_waiting_live() && self.relay_take.is_none() && !self.is_countdown_active(now)
     }
 
     /// The online teammate a take would pull the baton from: the holder the
@@ -3533,6 +3604,7 @@ impl RaceMachine {
                 zone_name,
             } => {
                 self.last_received_debug = Some(format!("relay_take({handoff_id})"));
+                self.relay_list.close();
                 if self.relay.is_none() || self.relay_over() || !self.is_race_running() {
                     warn!(handoff_id = %handoff_id, "[RELAY] Take ignored: no relay being played");
                 } else if self
@@ -3618,6 +3690,7 @@ impl RaceMachine {
                 self.last_received_debug = Some(format!("relay_refused({code})"));
                 warn!(code = %code, message = %message, "[RELAY] Request refused");
                 self.relay_request = None;
+                self.relay_list.close();
                 self.set_status(message, now);
             }
             MachineMessage::RelayLoot {
@@ -6780,7 +6853,7 @@ impl RaceMachine {
         if cancel {
             // A press cut short, not released: nothing it was doing counts.
             self.relay_menu.cancel_press();
-            self.relay_hold.reset();
+            self.relay_list.cancel_press();
         }
         if let Some(request) = self
             .relay_request
@@ -6798,7 +6871,7 @@ impl RaceMachine {
             self.relay_request = None;
         }
         if connected && self.relay_menu_possible(now) {
-            self.relay_hold.suspend(key_down);
+            self.relay_list.suspend(key_down);
             match self.relay_menu.update(key_down, self.relay_eligible, now) {
                 MenuEvent::Confirmed(index) => {
                     let target = self
@@ -6828,12 +6901,17 @@ impl RaceMachine {
             }
         } else {
             self.relay_menu.suspend(key_down);
-            if connected && self.relay_take_offered(now) {
-                if self.relay_hold.update(key_down, now) {
-                    self.request_take(now, effects);
+            if self.relay_list_possible(now) {
+                let offered = connected && self.relay_take_offered(now);
+                let keep_open = self.relay_request.is_some();
+                match self.relay_list.update(key_down, offered, keep_open, now) {
+                    ListEvent::Take => self.request_take(now, effects),
+                    ListEvent::Opened => debug!("[RELAY] Team list opened"),
+                    ListEvent::Closed => debug!("[RELAY] Team list closed"),
+                    ListEvent::None => {}
                 }
             } else {
-                self.relay_hold.suspend(key_down);
+                self.relay_list.suspend(key_down);
             }
         }
     }
@@ -20333,6 +20411,151 @@ mod tests {
         );
     }
 
+    fn pulled_from_kahleeya() -> Effect {
+        Effect::SendRelayTakeRequest {
+            holder_id: Some("p2".into()),
+        }
+    }
+
+    #[test]
+    fn a_press_shows_the_team_list_and_sends_nothing() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        assert!(!m.relay_list_open());
+        assert!(key_over(&mut m, t0, 1_000, 1_200, roundtable(), true).is_empty());
+        assert!(key_on(&mut m, t0, 1_300, roundtable(), false).is_empty());
+        assert!(m.relay_list_open());
+        let now = t0 + ms(1_300);
+        assert!(!m.relay_wait_visible(now));
+        assert!(m.relay_menu_visible(now));
+        assert_eq!(m.relay_team_list().unwrap().title, "RED TEAM");
+        assert_eq!(
+            m.relay_list_hint(now),
+            m.relay_team_list().unwrap().take_hint
+        );
+        assert!(m.relay_list_bar(now));
+    }
+
+    #[test]
+    fn the_list_stays_open_while_the_request_is_in_flight_then_closes_on_the_take() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        let fx = key_over(&mut m, t0, 1_000, 2_000, roundtable(), true);
+        assert_eq!(fx, [(2_000, pulled_from_kahleeya())]);
+        for at in (2_100..=9_000).step_by(100) {
+            key_on(&mut m, t0, at, roundtable(), false);
+        }
+        let now = t0 + ms(9_000);
+        assert!(m.relay_list_open(), "past the 5 s auto-close");
+        assert_eq!(m.relay_list_hint(now), "Taking the baton from Kahleeya...");
+        assert!(!m.relay_list_bar(now));
+        assert_eq!(m.relay_list_note(), "");
+        m.handle_message(take("h1"), t0 + ms(9_100));
+        assert!(!m.relay_list_open());
+    }
+
+    #[test]
+    fn a_refusal_closes_the_list_and_shows_its_message() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        let fx = key_over(&mut m, t0, 1_000, 2_000, roundtable(), true);
+        assert_eq!(fx, [(2_000, pulled_from_kahleeya())]);
+        m.handle_message(
+            MachineMessage::RelayRefused {
+                code: "holder_changed".to_string(),
+                message: "The baton changed hands".to_string(),
+            },
+            t0 + ms(2_100),
+        );
+        assert!(!m.relay_list_open());
+        assert_eq!(
+            m.get_status(t0 + ms(2_200)),
+            Some("The baton changed hands")
+        );
+        // The key still held after the refusal does not reopen it.
+        assert!(key_over(&mut m, t0, 2_200, 3_500, roundtable(), true).is_empty());
+        assert!(!m.relay_list_open());
+    }
+
+    #[test]
+    fn the_list_note_follows_the_runner() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("waiting", t0);
+        update(&mut m, relay_info("waiting"), t0, 0);
+        m.relay_ready_sent = Some(false);
+        assert_eq!(m.relay_list_note(), relay_view::NOT_READY_TEXT);
+        m.relay_ready_sent = Some(true);
+        assert_eq!(m.relay_list_note(), "");
+        // In flight: the hint says it, the note says nothing.
+        m.relay_ready_sent = Some(false);
+        m.relay_request = Some(RelayRequest {
+            sent_at: t0,
+            take_line: Some(relay_view::taking_line(Some("Kahleeya"))),
+        });
+        assert_eq!(m.relay_list_note(), "");
+        m.relay_request = None;
+        // A lasting reason comes first.
+        let mut info = relay_info("waiting");
+        info.members[0].zones = 5;
+        update(&mut m, info, t0, 100);
+        assert_eq!(m.relay_list_note(), relay_view::AT_CAP_TEXT);
+    }
+
+    #[test]
+    fn the_list_closes_when_the_runner_becomes_the_holder() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        key_over(&mut m, t0, 1_000, 1_200, roundtable(), true);
+        key_on(&mut m, t0, 1_300, roundtable(), false);
+        assert!(m.relay_list_open());
+        key_on(&mut m, t0, 1_350, roundtable(), true);
+        update(&mut m, relay_info("holder"), t0, 1_400);
+        assert!(!m.relay_list_open());
+        let fx = key_over(&mut m, t0, 1_500, 3_000, roundtable(), true);
+        assert!(fx.is_empty(), "{fx:?}");
+        assert!(!m.relay_list_open());
+    }
+
+    #[test]
+    fn a_list_hold_cut_by_the_focus_sends_nothing() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        assert!(key_over(&mut m, t0, 1_000, 1_800, roundtable(), true).is_empty());
+        key_cancel(&mut m, t0, 1_900, roundtable());
+        assert!(key_over(&mut m, t0, 2_000, 2_900, roundtable(), false).is_empty());
+        assert!(m.relay_list_open(), "a cut press is no tap");
+        assert!(key_over(&mut m, t0, 3_000, 3_900, roundtable(), true).is_empty());
+        let fx = key_over(&mut m, t0, 4_000, 4_100, roundtable(), true);
+        assert_eq!(fx, [(4_000, pulled_from_kahleeya())]);
+    }
+
+    #[test]
+    fn the_panel_hint_reads_take_or_team() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        assert_eq!(m.relay_baton_hint(t0 + ms(950)), "F8 take");
+        let fx = key_over(&mut m, t0, 1_000, 2_000, roundtable(), true);
+        assert_eq!(fx.len(), 1);
+        assert_eq!(m.relay_baton_hint(t0 + ms(2_000)), "");
+        m.handle_message(
+            MachineMessage::RelayRefused {
+                code: "at_cap".to_string(),
+                message: "You have reached your zone quota".to_string(),
+            },
+            t0 + ms(2_100),
+        );
+        let mut info = relay_info("waiting");
+        info.members[0].zones = 5;
+        update(&mut m, info, t0, 2_200);
+        assert_eq!(m.relay_baton_hint(t0 + ms(2_200)), "F8 team");
+    }
+
     fn free_info(free_in: u32) -> RelayInfo {
         let mut info = relay_info("waiting");
         info.baton_free_in_s = Some(free_in);
@@ -21133,7 +21356,7 @@ mod tests {
         assert!(m.relay_view().unwrap().wait.is_some());
         // A key label change rebuilds.
         m.set_relay_key(Some("F9".to_string()));
-        assert_eq!(m.relay_view().unwrap().baton_hint, "");
+        assert_eq!(m.relay_view().unwrap().list_hint, "F9 team");
         update(&mut m, offline_holder_info(0), t0, 300);
         assert_eq!(m.relay_view().unwrap().baton_hint, "F9 take");
     }
@@ -21239,9 +21462,10 @@ mod tests {
         let t0 = Instant::now();
         let mut m = relay_machine("waiting", t0);
         update(&mut m, offline_holder_info(0), t0, 0);
-        // The view carries the hint, the prompt says "Not ready yet".
+        // The view carries the hint, the prompt says "Not ready yet": the
+        // key only shows the team.
         assert_eq!(m.relay_view().unwrap().baton_hint, "F8 take");
-        assert_eq!(m.relay_baton_hint(t0), "");
+        assert_eq!(m.relay_baton_hint(t0), "F8 team");
         m.relay_ready_sent = Some(true);
         assert_eq!(m.relay_baton_hint(t0), "F8 take");
         m.relay_request = Some(RelayRequest {
