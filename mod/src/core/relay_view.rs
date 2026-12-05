@@ -38,6 +38,17 @@ pub const QUOTA_TITLE: &str = "QUOTA REACHED";
 /// The detail of a free baton's or an offline holder's banner for a runner
 /// at the cap: no take is offered them.
 pub const AT_CAP_TEXT: &str = "You are at your cap.";
+/// The status line of a take request the server never answered.
+pub const NO_ANSWER_TEXT: &str = "No answer to the take request";
+
+/// The line of a take request in flight: from the holder it was aimed at, or
+/// a free baton's (`None`). Built once, when the request is sent.
+pub fn taking_line(holder: Option<&str>) -> String {
+    match holder {
+        Some(name) => format!("Taking the baton from {name}..."),
+        None => "Taking the baton...".to_string(),
+    }
+}
 /// One pulse of a pulsing line: full, down to `PULSE_MIN`, full again.
 pub const PULSE_PERIOD: Duration = Duration::from_millis(1200);
 /// The faintest a pulsing line gets: it never vanishes.
@@ -130,11 +141,17 @@ fn own_counter(me_entry: Option<&RelayMember>, cap: u32) -> String {
 
 /// The giver's banner from the flip until it is blocked (`PassedBanner`):
 /// the recipient's name in the title, the return to the Roundtable Hold below
-/// it.
-pub fn passed_banner(to_name: &str) -> WaitBanner {
+/// it. `pulled`: the recipient took the baton (a pull) rather than being
+/// given it.
+pub fn passed_banner(to_name: &str, pulled: bool) -> WaitBanner {
+    let name = to_name.to_uppercase();
     WaitBanner {
         tone: BlockTone::Brass,
-        title: format!("BATON PASSED TO {}", to_name.to_uppercase()),
+        title: if pulled {
+            format!("{name} TOOK THE BATON")
+        } else {
+            format!("BATON PASSED TO {name}")
+        },
         line: RETURNING_TEXT.to_string(),
         detail: String::new(),
         hold_bar: false,

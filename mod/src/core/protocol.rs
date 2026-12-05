@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 /// backward-compatible addition worth signalling -> minor + 1; otherwise
 /// unchanged. Keep in sync with PROTOCOL_VERSION in
 /// server/speedfog_racing/websocket/schemas.py and docs/PROTOCOL.md.
-pub const PROTOCOL_VERSION: &str = "1.21";
+pub const PROTOCOL_VERSION: &str = "1.22";
 
 // =============================================================================
 // CLIENT -> SERVER MESSAGES
@@ -94,8 +94,10 @@ pub enum ClientMessage {
     RelayReady { ready: bool },
     /// Relay (1.19): the holder confirmed a teammate in the menu.
     RelayHandoffRequest { to_participant_id: String },
-    /// Relay (1.19): a waiting runner asks for a free baton.
-    RelayTakeRequest,
+    /// Relay (1.19): a waiting runner asks for the baton. `holder_id` (1.22):
+    /// the holder it saw holding it online, to take it from them (a pull);
+    /// `None` when it saw the baton free.
+    RelayTakeRequest { holder_id: Option<String> },
     /// Relay (1.19): a checkpoint (`handoff_id` null, always serialized) or
     /// the answer to a `relay_release`.
     RelayState {
@@ -859,8 +861,14 @@ pub enum ServerMessage {
     /// Relay (1.19): the team's `RelayInfo` changed; replaces the cached one.
     RelayUpdate { relay: Box<RelayInfo> },
     /// Relay (1.19), to the holder: send your state, lock, go to the
-    /// Roundtable Hold.
-    RelayRelease { handoff_id: String, to_name: String },
+    /// Roundtable Hold. `pulled` (1.22, false before): `to_name` asked for
+    /// the baton, the holder did not offer it.
+    RelayRelease {
+        handoff_id: String,
+        to_name: String,
+        #[serde(default)]
+        pulled: bool,
+    },
     /// Relay (1.19), to the new holder: the state to apply. `state` is null
     /// when none is known yet; `warp_flag` is the Chapel's before the team's
     /// first gate.
@@ -2836,8 +2844,14 @@ mod tests {
             r#"{"type":"relay_handoff_request","to_participant_id":"p2"}"#
         );
         assert_eq!(
-            json(&ClientMessage::RelayTakeRequest),
-            r#"{"type":"relay_take_request"}"#
+            json(&ClientMessage::RelayTakeRequest { holder_id: None }),
+            r#"{"type":"relay_take_request","holder_id":null}"#
+        );
+        assert_eq!(
+            json(&ClientMessage::RelayTakeRequest {
+                holder_id: Some("p2".into())
+            }),
+            r#"{"type":"relay_take_request","holder_id":"p2"}"#
         );
         assert_eq!(
             json(&ClientMessage::RelayTaken {
@@ -2856,6 +2870,35 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_release_without_pulled_reads_false() {
+        // A server before 1.22 sends no `pulled`: a release the holder asked for.
+        let msg: ServerMessage = serde_json::from_str(
+            r#"{"type":"relay_release","handoff_id":"h1","to_name":"Kahleeya"}"#,
+        )
+        .unwrap();
+        assert!(matches!(
+            msg,
+            ServerMessage::RelayRelease { pulled: false, .. }
+        ));
+    }
+
+    #[test]
+    fn a_pulled_relay_release_parses() {
+        let msg: ServerMessage = serde_json::from_str(
+            r#"{"type":"relay_release","handoff_id":"h2","to_name":"Kahleeya","pulled":true}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            msg,
+            ServerMessage::RelayRelease {
+                handoff_id: "h2".into(),
+                to_name: "Kahleeya".into(),
+                pulled: true,
+            }
+        );
+    }
+
+    #[test]
     fn relay_release_and_refused_parse() {
         let msg: ServerMessage = serde_json::from_str(
             r#"{"type":"relay_release","handoff_id":"h1","to_name":"Kahleeya"}"#,
@@ -2865,7 +2908,8 @@ mod tests {
             msg,
             ServerMessage::RelayRelease {
                 handoff_id: "h1".into(),
-                to_name: "Kahleeya".into()
+                to_name: "Kahleeya".into(),
+                pulled: false,
             }
         );
         let msg: ServerMessage = serde_json::from_str(

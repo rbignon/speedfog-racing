@@ -1025,8 +1025,8 @@ impl RaceTracker {
                 Effect::SendRelayHandoffRequest { to_participant_id } => {
                     self.ws_client.send_relay_handoff_request(to_participant_id);
                 }
-                Effect::SendRelayTakeRequest => {
-                    self.ws_client.send_relay_take_request();
+                Effect::SendRelayTakeRequest { holder_id } => {
+                    self.ws_client.send_relay_take_request(holder_id);
                 }
                 Effect::SendStatusUpdate {
                     igt_ms,

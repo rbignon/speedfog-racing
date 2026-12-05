@@ -74,11 +74,35 @@ pub const APPLY_ABANDON: Duration = Duration::from_secs(20);
 /// hold a take for ever.
 pub const TAKE_STARTS_MAX: u32 = 3;
 
-/// A `relay_handoff_request` or `relay_take_request` the server has not
-/// answered by then (with a `relay_release`, a `relay_take` or a
-/// `relay_refused`) is forgotten, so a lost answer never blocks the key for
-/// good. The server answers at once; this is only a bound.
+/// A `relay_handoff_request` the server has not answered by then (with a
+/// `relay_release` or a `relay_refused`) is forgotten, so a lost answer never
+/// blocks the key for good. The server answers at once; this is only a bound.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The same bound for a `relay_take_request`: a take from an online holder is
+/// answered only once the holder's state came back, which the server waits
+/// 15 s for, so the bound sits above that.
+pub const TAKE_REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
+
+/// A handoff or take request sent and not answered yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayRequest {
+    pub sent_at: Instant,
+    /// `Some` for a take: the line shown while it is in flight ("Taking the
+    /// baton from Kahleeya..."), built when it was sent.
+    pub take_line: Option<String>,
+}
+
+impl RelayRequest {
+    /// How long it may stay unanswered before it is forgotten.
+    pub fn timeout(&self) -> Duration {
+        if self.take_line.is_some() {
+            TAKE_REQUEST_TIMEOUT
+        } else {
+            REQUEST_TIMEOUT
+        }
+    }
+}
 
 /// Seconds before the baton can be taken, `since` the `RelayInfo` that said
 /// `at_receipt` was received: the whole seconds elapsed are taken off, down
@@ -152,6 +176,8 @@ pub struct PendingRelease {
     pub handoff_id: String,
     /// The teammate the baton goes to, shown when the server flips.
     pub to_name: String,
+    /// The teammate asked for the baton (a pull), the holder did not offer it.
+    pub pulled: bool,
     /// When the capture is given up.
     pub deadline: Instant,
 }
@@ -393,7 +419,7 @@ mod tests {
 
     fn passed() -> PassedBanner {
         PassedBanner::new(
-            crate::core::relay_view::passed_banner("Kahleeya"),
+            crate::core::relay_view::passed_banner("Kahleeya", false),
             Instant::now(),
         )
     }

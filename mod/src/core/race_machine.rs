@@ -29,7 +29,7 @@ use crate::core::protocol::{
 };
 use crate::core::relay::{
     self, ApplyInFlight, CaptureInFlight, FlagWarp, PassedBanner, PendingRelease, PendingTake,
-    TakePhase, WarpStep,
+    RelayRequest, TakePhase, WarpStep,
 };
 use crate::core::relay_apply::ApplyEnd;
 use crate::core::relay_capture;
@@ -173,10 +173,12 @@ pub enum MachineMessage {
     },
     /// The relay team's state, replaced whole.
     RelayUpdate(RelayInfo),
-    /// The server asks the holder for its state: a handoff to `to_name`.
+    /// The server asks the holder for its state: a handoff to `to_name`,
+    /// who asked for it when `pulled`.
     RelayRelease {
         handoff_id: String,
         to_name: String,
+        pulled: bool,
     },
     /// The server gives this runner the baton: the state to apply (`None`
     /// when none is known yet), the team's IGT, the bosses the team killed,
@@ -428,9 +430,11 @@ pub enum Effect {
     SendRelayHandoffRequest {
         to_participant_id: String,
     },
-    /// A waiting runner held the key on a free baton: send
-    /// `relay_take_request`.
-    SendRelayTakeRequest,
+    /// A waiting runner held the key: send `relay_take_request`, naming the
+    /// online holder it takes the baton from (`None` for a free baton).
+    SendRelayTakeRequest {
+        holder_id: Option<String>,
+    },
     SendStatusUpdate {
         igt_ms: u32,
         death_count: u32,
@@ -835,9 +839,9 @@ pub struct RaceMachine {
     /// A zone was revealed to a connected live holder this frame: a
     /// checkpoint capture is wanted if none is in flight.
     relay_checkpoint_due: bool,
-    /// The recipient of the last answered release and when it was answered:
-    /// the banner waits for the server's flip.
-    relay_passed: Option<(String, Instant)>,
+    /// The recipient of the last answered release, whether they pulled it,
+    /// and when it was answered: the banner waits for the server's flip.
+    relay_passed: Option<(String, bool, Instant)>,
     /// The giver's "BATON PASSED" banner, in place of the waiting banner
     /// from the flip until the player is blocked (`PassedBanner`).
     relay_passed_banner: Option<PassedBanner>,
@@ -921,10 +925,10 @@ pub struct RaceMachine {
     relay_menu: HandoffMenu,
     /// A waiting runner's hold on the key to take a free baton.
     relay_hold: HoldKey,
-    /// When a handoff or take request was sent and is not answered yet (by
-    /// a release, a take or a refusal); forgotten after
-    /// `relay::REQUEST_TIMEOUT`. Blocks a second request meanwhile.
-    relay_request: Option<Instant>,
+    /// A handoff or take request sent and not answered yet (by a release, a
+    /// take or a refusal); forgotten after its `timeout()`. Blocks a second
+    /// request meanwhile.
+    relay_request: Option<RelayRequest>,
     /// What the last read of the relay token flags made of the save loaded
     /// now (`relay_token::judge`); `None` while it is not judged: a load
     /// started since, the server's word on the token changed since, a write
@@ -1867,8 +1871,12 @@ impl RaceMachine {
             return ("", false);
         };
         if wait.hold_bar {
-            if self.relay_request.is_some() {
-                return (relay_view::REQUEST_TEXT, false);
+            if let Some(request) = &self.relay_request {
+                let line = request
+                    .take_line
+                    .as_deref()
+                    .unwrap_or(relay_view::REQUEST_TEXT);
+                return (line, false);
             }
             if self.relay_ready_sent != Some(true) {
                 return (self.relay_not_ready_text, false);
@@ -1940,8 +1948,21 @@ impl RaceMachine {
             && !self.is_countdown_active(now)
     }
 
+    /// The online teammate a take would pull the baton from: the holder the
+    /// relay info names while it holds the baton online (no wait counted,
+    /// `baton_free_in_s` null), when that is not the runner itself.
+    pub fn relay_pull_target(&self) -> Option<&str> {
+        let relay = self.relay.as_ref()?;
+        let holder = relay.holder_id.as_deref()?;
+        (relay.baton_free_in_s.is_none()
+            && relay.holder_online
+            && self.my_participant_id.as_deref() != Some(holder))
+        .then_some(holder)
+    }
+
     /// A waiting runner may be offered the take: the relay is played past
-    /// the countdown, the baton free now, no take in progress, no request
+    /// the countdown, the baton free now or held by a teammate online (a
+    /// pull, `relay_pull_target`), no take in progress, no request
     /// unanswered, and the runner itself loaded at the Roundtable Hold (its
     /// own last `relay_ready`, not the echo), validated and under its cap.
     pub fn relay_take_offered(&self, now: Instant) -> bool {
@@ -1949,7 +1970,7 @@ impl RaceMachine {
             && self.relay_take.is_none()
             && self.relay_request.is_none()
             && !self.is_countdown_active(now)
-            && self.relay_free_in_s(now) == Some(0)
+            && (self.relay_free_in_s(now) == Some(0) || self.relay_pull_target().is_some())
             && self.relay_ready_sent == Some(true)
             && self.relay.as_ref().is_some_and(|relay| {
                 self.relay_me()
@@ -3456,12 +3477,14 @@ impl RaceMachine {
                 // older than the server's own wait for it was another
                 // handoff's (a takeover reads the same).
                 if turns_waiting {
-                    if let Some((to_name, answered_at)) = self.relay_passed.take() {
+                    if let Some((to_name, pulled, answered_at)) = self.relay_passed.take() {
                         if now.saturating_duration_since(answered_at) < relay::RELEASE_WINDOW
                             && !self.relay_over()
                         {
-                            self.relay_passed_banner =
-                                Some(PassedBanner::new(relay_view::passed_banner(&to_name), now));
+                            self.relay_passed_banner = Some(PassedBanner::new(
+                                relay_view::passed_banner(&to_name, pulled),
+                                now,
+                            ));
                         }
                     }
                 }
@@ -3469,6 +3492,7 @@ impl RaceMachine {
             MachineMessage::RelayRelease {
                 handoff_id,
                 to_name,
+                pulled,
             } => {
                 self.last_received_debug = Some(format!("relay_release({handoff_id})"));
                 self.relay_request = None;
@@ -3485,11 +3509,17 @@ impl RaceMachine {
                 {
                     debug!(handoff_id = %handoff_id, "[RELAY] Release repeated");
                 } else {
-                    info!(handoff_id = %handoff_id, to = %to_name, "[RELAY] Release received");
+                    info!(
+                        handoff_id = %handoff_id,
+                        to = %to_name,
+                        pulled,
+                        "[RELAY] Release received"
+                    );
                     self.relay_passed = None;
                     self.relay_release = Some(PendingRelease {
                         handoff_id,
                         to_name,
+                        pulled,
                         deadline: now + relay::RELEASE_CAPTURE_TIMEOUT,
                     });
                 }
@@ -6752,12 +6782,17 @@ impl RaceMachine {
             self.relay_menu.cancel_press();
             self.relay_hold.reset();
         }
-        if self
+        if let Some(request) = self
             .relay_request
-            .is_some_and(|at| now.saturating_duration_since(at) >= relay::REQUEST_TIMEOUT)
+            .as_ref()
+            .filter(|request| now.saturating_duration_since(request.sent_at) >= request.timeout())
         {
-            warn!("[RELAY] Request not answered, forgotten");
+            let take = request.take_line.is_some();
+            warn!(take, "[RELAY] Request not answered, forgotten");
             self.relay_request = None;
+            if take {
+                self.set_status(relay_view::NO_ANSWER_TEXT.to_string(), now);
+            }
         }
         if self.relay_request.is_some() && !self.relay_live() {
             self.relay_request = None;
@@ -6776,7 +6811,10 @@ impl RaceMachine {
                         info!(to = %to_participant_id, "[RELAY] Handoff requested");
                         self.last_sent_debug =
                             Some(format!("relay_handoff_request({to_participant_id})"));
-                        self.relay_request = Some(now);
+                        self.relay_request = Some(RelayRequest {
+                            sent_at: now,
+                            take_line: None,
+                        });
                         effects.push(Effect::SendRelayHandoffRequest { to_participant_id });
                     }
                 }
@@ -6792,15 +6830,37 @@ impl RaceMachine {
             self.relay_menu.suspend(key_down);
             if connected && self.relay_take_offered(now) {
                 if self.relay_hold.update(key_down, now) {
-                    info!("[RELAY] Take requested");
-                    self.last_sent_debug = Some("relay_take_request".to_string());
-                    self.relay_request = Some(now);
-                    effects.push(Effect::SendRelayTakeRequest);
+                    self.request_take(now, effects);
                 }
             } else {
                 self.relay_hold.suspend(key_down);
             }
         }
+    }
+
+    /// Send the take request of a hold: naming the online holder for a pull,
+    /// nobody on a free baton. Its in-flight line is built here, once.
+    fn request_take(&mut self, now: Instant, effects: &mut Vec<Effect>) {
+        let holder_id = if self.relay_free_in_s(now) == Some(0) {
+            None
+        } else {
+            self.relay_pull_target().map(str::to_owned)
+        };
+        let holder_name = holder_id.as_deref().and_then(|id| {
+            self.relay
+                .as_ref()?
+                .members
+                .iter()
+                .find(|member| member.participant_id == id)
+                .map(|member| member.name.as_str())
+        });
+        info!(holder = ?holder_id, "[RELAY] Take requested");
+        self.relay_request = Some(RelayRequest {
+            sent_at: now,
+            take_line: Some(relay_view::taking_line(holder_name)),
+        });
+        self.last_sent_debug = Some(format!("relay_take_request({holder_id:?})"));
+        effects.push(Effect::SendRelayTakeRequest { holder_id });
     }
 
     /// Ask the shell for the holder's state when one is wanted: a pending
@@ -6940,7 +7000,7 @@ impl RaceMachine {
             "[RELAY] State captured"
         );
         if let Some(pending) = handoff_id.as_ref().and_then(|_| self.relay_release.take()) {
-            self.relay_passed = Some((pending.to_name, now));
+            self.relay_passed = Some((pending.to_name, pending.pulled, now));
         }
         self.last_sent_debug = Some(format!("relay_state({handoff_id:?})"));
         vec![Effect::SendRelayState {
@@ -17061,6 +17121,7 @@ mod tests {
             MachineMessage::RelayRelease {
                 handoff_id: id.to_string(),
                 to_name: "Kahleeya".to_string(),
+                pulled: false,
             },
             t0 + ms(at),
         );
@@ -17134,6 +17195,27 @@ mod tests {
         );
         assert!(m.item_banner().is_none());
         assert_ne!(m.relay_locked(), Some(true));
+    }
+
+    #[test]
+    fn a_pulled_release_shows_who_took_the_baton() {
+        let t0 = Instant::now();
+        let mut m = relay_machine("holder", t0);
+        go(&mut m, t0, 0, Some(IN_ZONE));
+        m.handle_message(
+            MachineMessage::RelayRelease {
+                handoff_id: "h1".to_string(),
+                to_name: "Kahleeya".to_string(),
+                pulled: true,
+            },
+            t0 + ms(50),
+        );
+        let fx = go(&mut m, t0, 100, Some(IN_ZONE));
+        assert_eq!(captures(&fx), [Some("h1".to_string())]);
+        answer(&mut m, t0, 150, Some("h1"), Some(char_state()));
+        update(&mut m, relay_info("waiting"), t0, 200);
+        assert_eq!(wait_title(&m), "KAHLEEYA TOOK THE BATON");
+        assert_eq!(m.relay_wait_banner().unwrap().line, RETURNING_TEXT);
     }
 
     #[test]
@@ -19969,7 +20051,8 @@ mod tests {
                     .filter(|e| {
                         matches!(
                             e,
-                            Effect::SendRelayHandoffRequest { .. } | Effect::SendRelayTakeRequest
+                            Effect::SendRelayHandoffRequest { .. }
+                                | Effect::SendRelayTakeRequest { .. }
                         )
                     })
                     .map(|e| (at, e)),
@@ -20149,7 +20232,10 @@ mod tests {
         // The hold the cancel cut does not complete from its old start.
         assert!(key_over(&mut m, t0, 3_000, 3_900, roundtable(), true).is_empty());
         let fx = key_over(&mut m, t0, 4_000, 4_100, roundtable(), true);
-        assert_eq!(fx, [(4_000, Effect::SendRelayTakeRequest)]);
+        assert_eq!(
+            fx,
+            [(4_000, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
     }
 
     #[test]
@@ -20194,7 +20280,57 @@ mod tests {
         update(&mut m, free_info(0), t0, 950);
         assert!(key_over(&mut m, t0, 1_000, 1_900, roundtable(), true).is_empty());
         let fx = key_over(&mut m, t0, 2_000, 3_000, roundtable(), true);
-        assert_eq!(fx, [(2_000, Effect::SendRelayTakeRequest)]);
+        assert_eq!(
+            fx,
+            [(2_000, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
+    }
+
+    #[test]
+    fn a_waiting_runner_pulls_the_baton_from_an_online_holder() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        let fx = key_over(&mut m, t0, 1_000, 3_000, roundtable(), true);
+        assert_eq!(
+            fx,
+            [(
+                2_000,
+                Effect::SendRelayTakeRequest {
+                    holder_id: Some("p2".into())
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn a_take_request_waits_20_seconds_then_says_so() {
+        let t0 = Instant::now();
+        let mut m = receiver(t0);
+        update(&mut m, relay_info("waiting"), t0, 950);
+        let fx = key_over(&mut m, t0, 1_000, 3_000, roundtable(), true);
+        assert_eq!(fx.len(), 1, "{fx:?}");
+        key_on(&mut m, t0, 3_100, roundtable(), false);
+        // Past a handoff's 10 s bound, the pull is still in flight.
+        let fx = key_over(&mut m, t0, 15_000, 17_000, roundtable(), true);
+        assert!(fx.is_empty(), "{fx:?}");
+        key_on(&mut m, t0, 17_100, roundtable(), false);
+        assert_eq!(m.get_status(t0 + ms(17_100)), None);
+        key_on(&mut m, t0, 22_000, roundtable(), false);
+        assert_eq!(
+            m.get_status(t0 + ms(22_000)),
+            Some(relay_view::NO_ANSWER_TEXT)
+        );
+        let fx = key_over(&mut m, t0, 22_100, 23_200, roundtable(), true);
+        assert_eq!(
+            fx,
+            [(
+                23_100,
+                Effect::SendRelayTakeRequest {
+                    holder_id: Some("p2".into())
+                }
+            )]
+        );
     }
 
     fn free_info(free_in: u32) -> RelayInfo {
@@ -20214,7 +20350,10 @@ mod tests {
         assert!(fx.is_empty(), "{fx:?}");
         key_on(&mut m, t0, 45_100, roundtable(), false);
         let fx = key_over(&mut m, t0, 45_200, 46_300, roundtable(), true);
-        assert_eq!(fx, [(46_200, Effect::SendRelayTakeRequest)]);
+        assert_eq!(
+            fx,
+            [(46_200, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
     }
 
     #[test]
@@ -20230,8 +20369,11 @@ mod tests {
                 Box::new(|info| info.members[0].validated = false),
             ),
             (
-                "holder online",
-                Box::new(|info| info.baton_free_in_s = None),
+                "holder offline, wait running",
+                Box::new(|info| {
+                    info.holder_online = false;
+                    info.baton_free_in_s = Some(42);
+                }),
             ),
             (
                 "team finished",
@@ -20285,7 +20427,10 @@ mod tests {
         assert!(fx.contains(&ready(true)), "sent again: {fx:?}");
         key_on(&mut m, t0, 1_100, roundtable(), false);
         let fx = key_over(&mut m, t0, 1_200, 2_300, roundtable(), true);
-        assert_eq!(fx, [(2_200, Effect::SendRelayTakeRequest)]);
+        assert_eq!(
+            fx,
+            [(2_200, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
     }
 
     #[test]
@@ -20312,15 +20457,31 @@ mod tests {
         );
         key_on(&mut m, t0, 3_700, roundtable(), false);
         let fx = key_over(&mut m, t0, 3_800, 4_900, roundtable(), true);
-        assert_eq!(fx, [(4_800, Effect::SendRelayTakeRequest)]);
-        // Never answered: bounded.
+        assert_eq!(
+            fx,
+            [(4_800, Effect::SendRelayTakeRequest { holder_id: None })]
+        );
+        // Never answered: bounded by the take's own wait, above the server's
+        // 15 s for a pulled release, and said.
         key_on(&mut m, t0, 5_000, roundtable(), false);
-        let late = 4_800 + crate::core::relay::REQUEST_TIMEOUT.as_millis() as u64;
+        let late = 4_800 + crate::core::relay::TAKE_REQUEST_TIMEOUT.as_millis() as u64;
         let fx = key_over(&mut m, t0, late - 1_300, late - 200, roundtable(), true);
         assert!(fx.is_empty());
         key_on(&mut m, t0, late - 100, roundtable(), false);
-        let fx = key_over(&mut m, t0, late, late + 1_100, roundtable(), true);
-        assert_eq!(fx, [(late + 1_000, Effect::SendRelayTakeRequest)]);
+        assert_eq!(m.get_status(t0 + ms(late - 100)), None);
+        key_on(&mut m, t0, late, roundtable(), false);
+        assert_eq!(
+            m.get_status(t0 + ms(late)),
+            Some(relay_view::NO_ANSWER_TEXT)
+        );
+        let fx = key_over(&mut m, t0, late + 100, late + 1_200, roundtable(), true);
+        assert_eq!(
+            fx,
+            [(
+                late + 1_100,
+                Effect::SendRelayTakeRequest { holder_id: None }
+            )]
+        );
     }
 
     #[test]
@@ -21055,14 +21216,21 @@ mod tests {
         m.relay_ready_sent = Some(true);
         assert_eq!(m.relay_wait_detail(), prompt);
         assert!(m.relay_wait_hold_bar());
-        m.relay_request = Some(t0);
-        assert_eq!(m.relay_wait_detail(), REQUEST_TEXT);
+        // A take in flight reads its own line.
+        m.relay_request = Some(RelayRequest {
+            sent_at: t0,
+            take_line: Some(relay_view::taking_line(None)),
+        });
+        assert_eq!(m.relay_wait_detail(), "Taking the baton...");
         assert!(!m.relay_wait_hold_bar());
-        // The holder's menu hint likewise.
+        // The holder's menu hint likewise, with the server's wait.
         let mut h = relay_machine("holder", t0);
         let hint = h.relay_view().unwrap().menu_hint.clone();
         assert_eq!(h.relay_menu_hint(), hint);
-        h.relay_request = Some(t0);
+        h.relay_request = Some(RelayRequest {
+            sent_at: t0,
+            take_line: None,
+        });
         assert_eq!(h.relay_menu_hint(), REQUEST_TEXT);
     }
 
@@ -21076,7 +21244,10 @@ mod tests {
         assert_eq!(m.relay_baton_hint(t0), "");
         m.relay_ready_sent = Some(true);
         assert_eq!(m.relay_baton_hint(t0), "F8 take");
-        m.relay_request = Some(t0);
+        m.relay_request = Some(RelayRequest {
+            sent_at: t0,
+            take_line: Some(relay_view::taking_line(None)),
+        });
         assert_eq!(m.relay_baton_hint(t0), "");
         // A holder's hint is the view's.
         let h = relay_machine("holder", t0);
@@ -22703,6 +22874,7 @@ mod tests {
                     MachineMessage::RelayRelease {
                         handoff_id: "h1".into(),
                         to_name: "Kahleeya".into(),
+                        pulled: false,
                     },
                     t0 + ms(1_150),
                 );

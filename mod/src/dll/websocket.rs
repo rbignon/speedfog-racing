@@ -81,7 +81,9 @@ pub enum OutgoingMessage {
     RelayHandoffRequest {
         to_participant_id: String,
     },
-    RelayTakeRequest,
+    RelayTakeRequest {
+        holder_id: Option<String>,
+    },
     Shutdown,
 }
 
@@ -276,9 +278,9 @@ impl RaceWebSocketClient {
         }
     }
 
-    pub fn send_relay_take_request(&self) {
+    pub fn send_relay_take_request(&self, holder_id: Option<String>) {
         if let Some(tx) = &self.tx {
-            if let Err(e) = tx.try_send(OutgoingMessage::RelayTakeRequest) {
+            if let Err(e) = tx.try_send(OutgoingMessage::RelayTakeRequest { holder_id }) {
                 warn!("[WS] Failed to queue message: {}", e);
             }
         }
@@ -825,9 +827,9 @@ fn message_loop(
                     .send(Message::Text(json))
                     .map_err(|e| e.to_string())?;
             }
-            Ok(OutgoingMessage::RelayTakeRequest) => {
-                info!("[WS] Sending: relay_take_request");
-                let json = serde_json::to_string(&ClientMessage::RelayTakeRequest)
+            Ok(OutgoingMessage::RelayTakeRequest { holder_id }) => {
+                info!(holder = ?holder_id, "[WS] Sending: relay_take_request");
+                let json = serde_json::to_string(&ClientMessage::RelayTakeRequest { holder_id })
                     .map_err(|e| e.to_string())?;
                 socket
                     .send(Message::Text(json))
@@ -1024,11 +1026,13 @@ fn message_loop(
                         ServerMessage::RelayRelease {
                             handoff_id,
                             to_name,
+                            pulled,
                         } => {
                             if incoming_tx
                                 .send(MachineMessage::RelayRelease {
                                     handoff_id,
                                     to_name,
+                                    pulled,
                                 })
                                 .is_err()
                             {
