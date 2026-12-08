@@ -639,11 +639,22 @@ export const CONTENT_ITEMS: ContentItem[] = [
     id: "rauh-east-tree-skip",
     kind: "skip",
     zoneIds: ["rauhruins_east"],
-    difficulty: 4,
+    difficulty: 5,
     title: "Tree skip",
     short: "",
     video: {
       youtubeId: "MFN0z5d_ahg",
+    },
+  },
+  {
+    id: "rauh-west-to-romina-skip",
+    kind: "skip",
+    zoneIds: ["rauhruins_west"],
+    difficulty: 4,
+    title: "Furnace Golem to Romina Skip",
+    short: "",
+    video: {
+      youtubeId: "vBpaUGaDdtg",
     },
   },
   {
