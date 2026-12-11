@@ -858,4 +858,26 @@ export const CONTENT_ITEMS: ContentItem[] = [
       youtubeId: "kbiah2UIQn8",
     },
   },
+  {
+    id: "sewer-flame-strat",
+    kind: "skip",
+    zoneIds: ["sewer_flame"],
+    difficulty: 2,
+    title: "Frenzied Flame Proscription strat",
+    short: "",
+    video: {
+      youtubeId: "vkxkCXDPU-o",
+    },
+  },
+  {
+    id: "caelid-tower-skip",
+    kind: "skip",
+    zoneIds: ["caelid_tower"],
+    difficulty: 2,
+    title: "Caelid Divine Tower Skip",
+    short: "",
+    video: {
+      youtubeId: "UtRrRa5pbMA",
+    },
+  },
 ];
