@@ -880,4 +880,15 @@ export const CONTENT_ITEMS: ContentItem[] = [
       youtubeId: "UtRrRa5pbMA",
     },
   },
+  {
+    id: "ordina-skip",
+    kind: "skip",
+    zoneIds: ["ordina"],
+    difficulty: 5,
+    title: "Ordina Skip",
+    short: "",
+    video: {
+      youtubeId: "TqXR-pQm8OM",
+    },
+  },
 ];
