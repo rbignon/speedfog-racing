@@ -891,4 +891,17 @@ export const CONTENT_ITEMS: ContentItem[] = [
       youtubeId: "TqXR-pQm8OM",
     },
   },
+  {
+    id: "ordina-fast-skip",
+    kind: "skip",
+    zoneIds: ["ordina"],
+    difficulty: 5,
+    title: "Fast Ordina Skip",
+    short: "",
+    video: {
+      twitchClipId: "DeafPopularQuailPipeHype-IbBfuOvqsp5VXkPP",
+      thumbnail:
+        "https://static-cdn.jtvnw.net/twitch-video-assets/twitch-vap-video-assets-prod-us-west-2/8648d719-749c-434e-b128-dddd15bf792e/landscape/thumb/thumb-0000000000-480x272.jpg",
+    },
+  },
 ];
