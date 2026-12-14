@@ -282,6 +282,7 @@ major_boss = "boss majeur"
 "Castle Ensis" = "le Château d'Ensis"
 "Castle Sol" = "Solcastel"
 "Cave of Knowledge" = "la Grotte du savoir"
+"Church of the Plague" = "l'Église de la putréfaction"
 "Church of Vows" = "l'Église des vœux"
 "Coastal Cave" = "la Grotte marine"
 "Deep Ainsel Well" = "le Puits profond de la rivière Ainsel"
@@ -532,12 +533,14 @@ major_boss = "boss majeur"
 "Above Boss" = "Au-dessus du boss"
 "After Waypoint" = "Après le point de passage"
 "Before Divine Tower" = "Avant la Tour divine"
-# Nom complet littéral (display_name de map_splits.toml) : cette zone
-# synthétique n'a pas d'entrée dans [names.locations] car "Enir-Ilim Spiral
-# Rise" n'apparaît que comme display_name de cluster, jamais comme segment
+# Noms complets littéraux (display_name de map_splits.toml) : ces zones
+# synthétiques n'ont pas d'entrée dans [names.locations] car leur nom
+# n'apparaît que comme display_name de cluster, jamais comme segment
 # {location} substitué dans un pattern text/side_text.
 "Enir-Ilim Spiral Rise" = "Tour hélicoïdale d'Enir-Ilim"
 "Fort of Reprimand" = "Fort de la Réprimande"
+"Ordina, Liturgical Town" = "Ordina, cité liturgique"
+"Sellia, Town of Sorcery" = "Sellia, cité de la sorcellerie"
 
 # =============================================================================
 # Post-traitement : règles regex appliquées après substitution de patterns
@@ -655,6 +658,10 @@ replacement = "D'\\1"
 "Caelid Divine Tower left entrance" = "Tour Divine de Caelid (entrée gauche)"
 "Caelid Divine Tower middle entrance" = "Tour Divine de Caelid (entrée centrale)"
 "Caelid Divine Tower right entrance" = "Tour Divine de Caelid (entrée droite)"
+# Portes et arrivées synthétiques (map_splits.toml)
+"Godskin Noble upper lift" = "Noble sanctechair (ascenseur supérieur)"
+"Arrival in Ordina" = "Arrivée à Ordina"
+"Church of the Plague sending gate" = "Portail de l'Église de la putréfaction"
 
 # =============================================================================
 # Overrides : descriptions non-formulaïques (champ side_text)
@@ -852,3 +859,14 @@ replacement = "D'\\1"
 "above the Frenzied Flame Proscription" = "au-dessus du Sceau de la Flamme exaltée"
 "at the illusory wall past the Frenzied Flame Proscription grace" = "au mur illusoire après le site de grâce du Sceau de la Flamme exaltée"
 "behind the illusory wall toward Deeproot Depths" = "derrière le mur illusoire vers les Profondeurs de Fonderacine"
+
+# --- Temple d'Eiglay, ascenseur supérieur (porte synthétique map_splits.toml) ---
+"at the top of the lift behind Godskin Noble's arena" = "en haut de l'ascenseur derrière l'arène du Noble sanctechair"
+"past the upper lift at the Temple of Eiglay" = "après l'ascenseur supérieur du Temple d'Eiglay"
+
+# --- Ordina (arrivée synthétique map_splits.toml) ---
+"arriving in Ordina" = "en arrivant à Ordina"
+
+# --- Sellia ---
+"using the sending gate at Church of the Plague" = "en utilisant le portail de l'Église de la putréfaction"
+"before Nox Duo's arena in Sellia Chair-Crypt" = "devant l'arène du Duo Nokrien dans la Crypte de Sellia"
