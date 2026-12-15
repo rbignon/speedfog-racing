@@ -904,4 +904,15 @@ export const CONTENT_ITEMS: ContentItem[] = [
         "https://static-cdn.jtvnw.net/twitch-video-assets/twitch-vap-video-assets-prod-us-west-2/8648d719-749c-434e-b128-dddd15bf792e/landscape/thumb/thumb-0000000000-480x272.jpg",
     },
   },
+  {
+    id: "sellia-skip",
+    kind: "skip",
+    zoneIds: ["caelid_sellia"],
+    difficulty: 2,
+    title: "Sellia Skip",
+    short: "",
+    video: {
+      youtubeId: "zRp8wXC0-VE",
+    },
+  },
 ];
