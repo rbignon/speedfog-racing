@@ -2,6 +2,47 @@
 
 All notable changes to SpeedFog Racing are documented in this file.
 
+## [1.36.0] - 2026-12-17
+
+### Seeds
+
+- **Four new zones** join the pool:
+  - **Ordina, Liturgical Town**: you arrive on its south approach and leave by its sending gate, which works as soon as you reach it, through the evergaol or with the Ordina Skip. The **evergaol puzzle now needs only two of its four flames**
+  - **Sellia, Town of Sorcery**, between the town side of the Nox Duo's fog and a new sending gate in the Church of the Plague
+  - **Frenzied Flame Proscription**: you arrive above it, at the old Morgott barrier, and leave by a fog at the illusory wall past its grace. That barrier is also a **second exit of Mohg, the Omen's arena**, open once he is defeated
+  - **Divine Tower of Caelid**
+- **Godrick the Grafted**'s arena gets a second exit: a fog in the doorway to the throne room, open once he is defeated
+- **Godskin Noble**'s arena gets a third exit, at the upper lift of the Temple of Eiglay, open once he is defeated. The zone no longer spreads into the rest of the Volcano Manor
+- **Leyndell** (both versions): the arch from the Queen's Bedchamber down into the Erdtree Sanctuary is sealed by a grey fog. Walking into Godfrey's or Gideon's arena from Leyndell was a dead end with no exit: those arenas now only come as their own boss zones
+- **Enir-Ilim**: the window drop down to Belurat is sealed by a grey fog
+- **Death markers now also show at warp exits** (sending gates, return portals, coffins, etc.)
+- **Expedition**: bosses no longer drop weapons (combat consumables instead), and Sacred Tears come from major bosses only, as in Standard and Sprint
+
+### Relay races
+
+- **Take the baton from a teammate who is playing**: while you wait, hold F8 to take the baton from its holder
+- In a boss zone, the waiting line names the boss your holder is fighting
+- Fix: a baton passed right after a fog gate could leave the new holder with no zone name and no exits on their overlay
+- On the race page:
+  - The organizer can **change the team size** during setup
+  - Members show their state as an icon (a torch for the holder, an hourglass while waiting, a flag once finished, ...) and a red dot when their mod is disconnected
+  - The map names every runner of a team who played a zone, marks the zones several of them played, and no longer draws paths the team never took after a take
+  - The layer comparison marks each baton swap and names who held the baton on each depth
+
+### Casting
+
+- **Cast Setup now works on relay races**: a **Teams** scene presents each team (members, races played, best time in the race's pool, style), each team's POV follows whoever holds the baton, the Quad, Focus and Duel cards show the team and its members, the Metro log names every baton pass, and the OBS collection export has a relay version
+- **Intro, Talk, Pause and End scenes on any race**, not only on an event stage
+- Fix: after a stage handed over to its next race, the Quad, Focus and Duel cards lost their avatars
+
+### Winter
+
+- **Mulled Wine** now restores 30 HP at a time (it gave only 3)
+
+### Website
+
+- **New skips**: Furnace Golem to Romina Skip, Ordina Skip, Fast Ordina Skip, Sellia Skip, Caelid Divine Tower Skip, and a Frenzied Flame Proscription strat
+
 ## [1.35.0] - 2026-12-02
 
 ### Relay races (Beta)
