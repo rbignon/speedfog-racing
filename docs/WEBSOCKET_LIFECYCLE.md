@@ -149,6 +149,8 @@ Main thread (game loop)          WS thread
 
 **Ping timeout**: The message loop monitors server pings. If no `ping` arrives within 60s, the loop exits and triggers reconnect.
 
+**TLS under Proton**: `wss://` goes through tungstenite's `native-tls`, i.e. SChannel, which Proton emulates with Wine's. Wine's `DecryptMessage` (every release up to 11.0, at least since 5.0, so every Proton to date; fixed on Wine master) reports the whole size of an incomplete TLS record as missing instead of the bytes still to come, and the `schannel` crate then waits for that many new bytes. A message split across TCP segments (more likely through a VPN) was held until the server's close: the first one of a connection, `auth_ok`, came 40 s late, with the server's 1011 close for the pings the mod never answered meanwhile (uvicorn: a ping every 20 s, closed after 20 s without a pong), so a training run started then was refused by the fresh-save gate. The mod builds `schannel` from `mod/vendor/schannel` (`[patch.crates-io]` in `mod/Cargo.toml`), 0.1.28 with one source change marked "SpeedFog patch" (plus a `[lints]` table that quiets upstream's own warnings): under Wine only (ntdll exports `wine_get_version`), the wait is capped at what the record header says is missing. Windows keeps the upstream code path. Drop the patch once Proton ships a Wine with the fix.
+
 **Non-blocking I/O**: The socket is set to non-blocking mode. The message loop polls both outgoing (crossbeam `try_recv`) and incoming (tungstenite `read`) in a tight loop with a 10ms sleep, avoiding blocking on either direction.
 
 ### Reconnect State Preservation

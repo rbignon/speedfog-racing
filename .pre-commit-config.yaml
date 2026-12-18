@@ -1,10 +1,15 @@
+# mod/vendor/ holds third-party code kept as released upstream (schannel, see
+# mod/Cargo.toml): the hooks that rewrite files skip it, the checks still run.
+
 repos:
   # General
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
       - id: trailing-whitespace
+        exclude: ^mod/vendor/
       - id: end-of-file-fixer
+        exclude: ^mod/vendor/
       - id: check-yaml
       - id: check-toml
       - id: check-json
@@ -12,6 +17,8 @@ repos:
         args: ["--maxkb=1000"]
       - id: check-merge-conflict
       - id: detect-private-key
+        # Its PEM parser spells out the PEM key guards; it holds no key.
+        exclude: ^mod/vendor/schannel/src/crypt_prov\.rs$
 
   # Python - Ruff (linter + formatter)
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -43,6 +50,7 @@ repos:
     hooks:
       - id: fmt
         args: ["--manifest-path", "mod/Cargo.toml", "--"]
+        exclude: ^mod/vendor/
       - id: cargo-check
         args: ["--manifest-path", "mod/Cargo.toml"]
 
@@ -58,7 +66,7 @@ repos:
         language: system
         types_or:
           [javascript, jsx, ts, tsx, css, scss, json, markdown, yaml, svelte]
-        exclude: ^(uv\.lock|.*\.lock)$
+        exclude: ^(uv\.lock|.*\.lock|mod/vendor/.*)$
 
   # Svelte - svelte-check (via local)
   - repo: local
@@ -101,3 +109,4 @@ repos:
             "MD041",
             "--",
           ]
+        exclude: ^mod/vendor/

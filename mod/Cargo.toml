@@ -102,3 +102,16 @@ chrono = "0.4"
 [profile.release]
 strip = "symbols"
 lto = true
+
+# =============================================================================
+# PATCHED DEPENDENCIES
+# =============================================================================
+
+[patch.crates-io]
+# schannel 0.1.28 (native-tls on Windows) with a fix for Wine's SChannel, which
+# under Proton holds a message whose TLS record arrives in pieces until more
+# data comes (the first one of a connection: 40 s, until the server's close).
+# See the "SpeedFog patch" in vendor/schannel/src/tls_stream.rs and "TLS under
+# Proton" in docs/WEBSOCKET_LIFECYCLE.md. Drop it once Proton ships a Wine
+# with the fix (on Wine master, not in 11.0).
+schannel = { path = "vendor/schannel" }
